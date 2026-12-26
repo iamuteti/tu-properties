@@ -2,10 +2,14 @@ import {
   Injectable,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import { Prisma } from '@prisma/client';
-import { assertTenantRecord } from '@/common/utils';
+import { assertTenantRecord, requireRecord } from '@/common/utils';
+
+/** The seeded platform role. Only a Super Admin may see or assign it. */
+const PLATFORM_ROLE_NAME = 'Super Admin';
 
 @Injectable()
 export class UsersService {
@@ -22,6 +26,7 @@ export class UsersService {
           OR: [{ organizationId: null }, { organizationId: tenantId }],
         }
       : { organizationId: null };
+    if (tenantId) where.NOT = { name: PLATFORM_ROLE_NAME, organizationId: null };
     return this.prisma.role.findMany({
       where,
       orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
@@ -73,6 +78,7 @@ export class UsersService {
         ? {
             id: { in: uniqueIds },
             OR: [{ organizationId: null }, { organizationId: tenantId }],
+            NOT: { name: PLATFORM_ROLE_NAME, organizationId: null },
           }
         : { id: { in: uniqueIds }, organizationId: null };
       roles = await this.prisma.role.findMany({ where, select: { id: true } });
@@ -177,6 +183,33 @@ export class UsersService {
     }
   }
 
+  /** Platform access is never something an organization can hand out. */
+  assertMayGrantRole(role: string | undefined, tenantId?: string): void {
+    if (tenantId && role === 'SUPER_ADMIN') {
+      throw new ForbiddenException('You cannot grant the Super Admin role.');
+    }
+  }
+
+  /** Read by id for API callers: another organization's user is a 404. */
+  async findOneInScope(id: string, tenantId?: string) {
+    return requireRecord(
+      this.prisma.user.findFirst({
+        where: { id, ...(tenantId ? { organizationId: tenantId } : {}) },
+        include: { organization: true },
+      }),
+      'User',
+    );
+  }
+
+  /** For the auth flows only: the one place the TOTP seed is read back. */
+  async findOneWithMfaSecret(id: string) {
+    return this.prisma.user.findUnique({
+      where: { id },
+      omit: { mfaSecret: false },
+      include: { organization: true },
+    });
+  }
+
   async findOneByEmail(email: string) {
     // Prisma rejects a unique lookup with an undefined/empty key
     // (`where: { email: undefined }`), and that validation error surfaced as a
@@ -188,6 +221,8 @@ export class UsersService {
     }
     return this.prisma.user.findUnique({
       where: { email },
+      // Login needs these two; everywhere else they are omitted globally.
+      omit: { passwordHash: false, mfaSecret: false },
       // Include the organization's Subscription so callers that build a client-visible
       // user object (e.g. AuthService.validateUser -> login response) carry
       // `organization.subscription.enabledModules`. Without this the login response omits

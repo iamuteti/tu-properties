@@ -9,6 +9,7 @@ import {
   Request,
 } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
+import { CreatePaymentDto } from './dto/create-payment.dto';
 import { Prisma, UserRole } from '@prisma/client';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { getTenantId } from '@/common/utils';
@@ -29,7 +30,7 @@ export class PaymentsController {
   @Post()
   @Permissions('payments.create')
   async create(
-    @Body() createPaymentDto: Prisma.PaymentCreateInput,
+    @Body() createPaymentDto: CreatePaymentDto,
     @Request() req,
   ) {
     const tenantId = getTenantId(req);
@@ -39,7 +40,7 @@ export class PaymentsController {
       : 'Unknown User';
     return this.paymentsService.create(
       {
-        ...createPaymentDto,
+        ...(createPaymentDto as unknown as Prisma.PaymentCreateInput),
         recordedBy,
       },
       tenantId,

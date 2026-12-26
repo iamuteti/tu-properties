@@ -26,6 +26,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:undo:all": "prisma migrate reset --force",
     "db:seed": "ts-node -T -r tsconfig-paths/register src/prisma/seed.ts",
+    "db:create-admin": "ts-node -T -r tsconfig-paths/register src/prisma/create-admin.ts",
     "db:seed:demo": "ts-node -T -r tsconfig-paths/register src/prisma/demo-data.ts",
     "db:seed:jedan": "ts-node -T -r tsconfig-paths/register src/prisma/jedan-apartments-seed.ts",
     "db:seed:roles": "ts-node -T -r tsconfig-paths/register src/prisma/seed-system-roles.ts",

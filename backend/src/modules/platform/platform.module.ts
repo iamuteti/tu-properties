@@ -1,3 +1,4 @@
+import { getJwtSecret } from '@/common/security/jwt-secret';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -37,7 +38,7 @@ import { StorageModule } from '../documents/storage.module';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'superSecretKey',
+        secret: getJwtSecret(configService),
         signOptions: { expiresIn: '60m' },
       }),
       inject: [ConfigService],

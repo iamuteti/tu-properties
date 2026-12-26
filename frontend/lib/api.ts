@@ -150,7 +150,7 @@ api.interceptors.response.use(
     // on `!user` itself once loading settles.
     const url: string | undefined = error.config?.url;
     const isAuthAttempt =
-      url?.endsWith('/auth/login') || url?.endsWith('/auth/register');
+      url?.endsWith('/auth/login');
     if (error.response?.status === 401 && !isAuthAttempt) {
       // The credential is dead — expired, revoked, or the session was killed.
       // Drop the stored token so the next login starts from a clean slate.
@@ -178,9 +178,6 @@ api.interceptors.response.use(
 export const authApi = {
     login: (email: string, password: string) =>
         api.post<AuthResponse>('/auth/login', { email, password }),
-
-    register: (userData: { email: string; password: string; firstName: string; lastName: string }) =>
-        api.post<AuthResponse>('/auth/register', userData),
 
     getProfile: () =>
         api.get('/auth/profile'),

@@ -1,4 +1,11 @@
 import {
+  assertPositiveAmount,
+  assertUnusedMpesaCodes,
+  lockRows,
+} from '../money-guards';
+import { reversePaymentWithin } from '../payment-reversal';
+import { assertOwnReferences } from '@/common/tenant-references';
+import {
   BadRequestException,
   Injectable,
   NotFoundException,
@@ -68,7 +75,21 @@ export class PaymentsService {
       paymentData.organization = { connect: { id: tenantId } };
     }
 
+    await assertOwnReferences(this.prisma, tenantId, {
+      invoice: [invoiceId],
+      agreement: [agreementId],
+      receipt: [receiptId],
+    });
+
+    assertPositiveAmount(data.amount, 'Payment amount');
+
     return this.prisma.$transaction(async (tx) => {
+      await assertUnusedMpesaCodes(tx, tenantId, [
+        data.mpesaReceiptNumber,
+        data.paymentMethod === 'MPESA' ? data.paymentReference : null,
+      ]);
+      await lockRows(tx, 'invoices', [invoiceId]);
+
       const payment = await tx.payment.create({ data: paymentData });
 
       if (!invoiceId) {
@@ -122,11 +143,6 @@ export class PaymentsService {
       // as credit below rather than refused.
 
       const amount = round2(Number(payment.amount));
-      if (amount <= 0) {
-        throw new BadRequestException(
-          'Payment amount must be greater than zero',
-        );
-      }
 
       // An invoice only absorbs what it still owes. Anything beyond that is the
       // customer's money, so it becomes credit rather than being lost or
@@ -157,6 +173,12 @@ export class PaymentsService {
       // the customer withheld on our behalf — rather than each caller adding up
       // the sources it happens to know about.
       await syncInvoiceSettlement(tx, invoice.id, tenantId);
+      // All of it is spoken for (invoice or overpayment credit), so a later
+      // `allocate` cannot spend the same money again.
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { appliedAmount: amount },
+      });
 
       if (allocation.surplus > 0 && tenantId) {
         await this.creditsService.captureSurplus(
@@ -225,33 +247,15 @@ export class PaymentsService {
   async reverse(id: string, tenantId?: string, reversedBy?: string) {
     return this.prisma.$transaction(async (tx) => {
       const where = tenantId ? { id, organizationId: tenantId } : { id };
-      const payment = await requireRecord(
-        tx.payment.findFirst({
-          where,
-          include: { invoice: true },
-        }),
-        'Payment',
-      );
-      if (payment.isReversed) {
-        throw new BadRequestException('Payment is already reversed');
-      }
-      if (payment.invoiceId) {
-        // Derived from the payments that remain, never decremented: a reversal
-        // and a refund can both hit the same invoice.
-        await syncInvoiceSettlement(tx, payment.invoiceId);
-      }
-
-      await this.accountingService.reverseEntriesForSource(
+      await requireRecord(tx.payment.findFirst({ where }), 'Payment');
+      await reversePaymentWithin(
+        tx,
+        this.accountingService,
         id,
         tenantId,
         reversedBy,
-        tx,
       );
-
-      return tx.payment.update({
-        where: { id },
-        data: { isReversed: true, reversedAt: new Date(), reversedBy },
-      });
+      return tx.payment.findUniqueOrThrow({ where: { id } });
     });
   }
 
@@ -274,12 +278,16 @@ export class PaymentsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRows(tx, 'payments', [id]);
       const payment = await requireRecord(
         tx.payment.findFirst({
           where: { id, organizationId: tenantId },
           include: {
             invoice: true,
             agreement: { select: { tenantId: true } },
+            receipt: { select: { tenantId: true, landlordId: true } },
+            allocations: { select: { amount: true } },
+            sourceCredits: { select: { amount: true, status: true } },
           },
         }),
         'Payment',
@@ -288,8 +296,15 @@ export class PaymentsService {
         throw new BadRequestException('A reversed payment cannot be allocated');
       }
 
+      // `appliedAmount` was not kept on older direct payments, so what has been
+      // allocated or credited is also counted from the rows themselves.
+      const accountedFor = [
+        ...(payment.allocations ?? []),
+        ...(payment.sourceCredits ?? []).filter((c) => c.status !== 'VOID'),
+      ].reduce((sum, row) => sum + Number(row.amount), 0);
       const remaining = round2(
-        Number(payment.amount) - Number(payment.appliedAmount ?? 0),
+        Number(payment.amount) -
+          Math.max(Number(payment.appliedAmount ?? 0), accountedFor),
       );
       if (remaining <= 0) {
         throw new BadRequestException(
@@ -300,11 +315,21 @@ export class PaymentsService {
       // Narrow the search to the customer this payment belongs to, when we can
       // tell who that is — allocating a landlord's transfer across a stranger's
       // arrears would be worse than leaving it unallocated.
-      const scope: Prisma.InvoiceWhereInput = payment.agreementId
+      const scope: Prisma.InvoiceWhereInput | null = payment.agreementId
         ? { agreementId: payment.agreementId }
         : payment.invoice?.landlordId
           ? { landlordId: payment.invoice.landlordId }
-          : {};
+          : payment.receipt?.tenantId
+            ? { agreement: { tenantId: payment.receipt.tenantId } }
+            : payment.receipt?.landlordId
+              ? { landlordId: payment.receipt.landlordId }
+              : null;
+      // Without a payer there is no way to know whose invoices to settle.
+      if (!scope && !options?.invoiceIds?.length) {
+        throw new BadRequestException(
+          'Choose the invoices: this payment is not linked to a tenant or landlord',
+        );
+      }
 
       const invoices = options?.invoiceIds?.length
         ? await tx.invoice.findMany({
@@ -329,13 +354,24 @@ export class PaymentsService {
         invoices.sort((a, b) => byId.get(a.id)! - byId.get(b.id)!);
       }
 
+      await lockRows(
+        tx,
+        'invoices',
+        invoices.map((invoice) => invoice.id),
+      );
+
       const allocations: { invoiceId: string; amount: number }[] = [];
       let unallocated = remaining;
       let tenantIdForCredit: string | undefined;
       let landlordIdForCredit: string | undefined;
 
-      for (const invoice of invoices) {
+      for (const candidate of invoices) {
         if (unallocated <= 0) break;
+        // Re-read under the lock: another payment may just have settled it.
+        const invoice =
+          (await tx.invoice.findFirst({
+            where: { id: candidate.id, organizationId: tenantId },
+          })) ?? candidate;
         const allocation = allocateToInvoice(
           {
             totalAmount: Number(invoice.totalAmount),
@@ -473,36 +509,41 @@ export class PaymentsService {
     );
   }
 
+  /** Reverses the payment's effects first, then removes the row. */
   async delete(id: string, tenantId?: string) {
-    if (tenantId) {
-      await assertTenantRecord(this.prisma.payment, {
-        id,
-        organizationId: tenantId,
+    return this.prisma.$transaction((tx) => this.deleteWithin(tx, id, tenantId));
+  }
+
+  /** All or nothing: one payment that cannot be undone stops the whole batch. */
+  async deleteMany(ids: string[], tenantId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.payment.findMany({
+        where: {
+          id: { in: ids },
+          ...(tenantId && { organizationId: tenantId }),
+        },
+        select: { id: true },
       });
-      // Deleting a payment that was applied to an invoice must also undo the
-      // allocation and the ledger entry; otherwise the invoice stays "paid"
-      // against money that no longer arrived. Already-reversed payments have
-      // nothing left to undo.
-      const existing = await this.prisma.payment.findFirst({
-        where: { id, organizationId: tenantId },
-        select: { isReversed: true },
-      });
-      if (existing && !existing.isReversed) {
-        await this.reverse(id, tenantId);
-      }
-    }
-    return this.prisma.payment.delete({
-      where: { id },
+      for (const row of rows) await this.deleteWithin(tx, row.id, tenantId);
+      return { deleted: rows.length };
     });
   }
 
-  async deleteMany(ids: string[], tenantId?: string) {
-    const where = tenantId
-      ? { id: { in: ids }, organizationId: tenantId }
-      : { id: { in: ids } };
-    const result = await this.prisma.payment.deleteMany({
-      where,
-    });
-    return { deleted: result.count };
+  private async deleteWithin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    tenantId?: string,
+  ) {
+    const payment = await requireRecord(
+      tx.payment.findFirst({
+        where: { id, ...(tenantId && { organizationId: tenantId }) },
+        select: { isReversed: true },
+      }),
+      'Payment',
+    );
+    if (!payment.isReversed) {
+      await reversePaymentWithin(tx, this.accountingService, id, tenantId);
+    }
+    return tx.payment.delete({ where: { id } });
   }
 }

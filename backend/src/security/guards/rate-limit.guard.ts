@@ -85,12 +85,8 @@ export class RateLimitGuard implements CanActivate {
   }
 
   private clientIp(request: any): string {
-    // Respect a single proxied-forwarded address when present (e.g. ngrok),
-    // otherwise fall back to the socket address.
-    const forwarded = (request.headers?.['x-forwarded-for'] as string) || '';
-    if (forwarded) {
-      return forwarded.split(',')[0].trim();
-    }
+    // `request.ip` honours Express's `trust proxy` setting (main.ts). Never read
+    // X-Forwarded-For directly: its first entry is whatever the client sent.
     return request.ip || request.socket?.remoteAddress || 'unknown';
   }
 }

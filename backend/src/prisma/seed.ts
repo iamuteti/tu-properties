@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import * as bcrypt from 'bcrypt';
 import * as dotenv from 'dotenv';
 import { seedDemoData } from './demo-data';
+import { assertDemoSeedAllowed } from './seed-guard';
 
 dotenv.config();
 
@@ -13,6 +14,7 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
+  await assertDemoSeedAllowed(prisma);
   console.log('Seeding database...');
 
   // `seedDemoData()` owns the wipe: it deletes every organization and every user

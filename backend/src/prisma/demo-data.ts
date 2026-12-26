@@ -76,6 +76,7 @@ import {
   // Module 15 - Documents & Legal
   ContractType,
 } from '@prisma/client';
+import { assertDemoSeedAllowed } from './seed-guard';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import * as path from 'path';
@@ -4722,8 +4723,25 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
   }
 }
 
+async function runFromCommandLine() {
+  const client = new PrismaClient({
+    adapter: new PrismaPg(
+      new Pool({ connectionString: process.env.DATABASE_URL }),
+    ),
+  });
+  try {
+    await assertDemoSeedAllowed(client);
+  } finally {
+    await client.$disconnect();
+  }
+  await seedDemoData();
+}
+
 if (require.main === module) {
-  void seedDemoData();
+  runFromCommandLine().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
 }
 
 /**

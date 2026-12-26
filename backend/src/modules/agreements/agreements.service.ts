@@ -1,3 +1,4 @@
+import { escalatedRent } from '@/modules/finance/recurring/rent-schedule';
 import {
   BadRequestException,
   ConflictException,
@@ -695,7 +696,10 @@ export class AgreementsService {
     // quietly drifts out of step with the rent it secures is the problem the
     // rule exists to prevent. The difference is recorded on the successor as
     // an adjustment: what the resident owes, or what the estate owes back.
-    const newRent = dto.rentAmount ?? Number(lease.rentAmount);
+    // The successor starts from what the tenant will be paying by then, not
+    // from the rent at the start of the old term.
+    const newRent =
+      dto.rentAmount ?? escalatedRent(lease, new Date(start));
     const inherited = await this.inheritedDeposit({
       agreement: lease,
       newRent,

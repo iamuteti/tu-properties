@@ -1,3 +1,4 @@
+import { dueDatesAsOf, escalatedRent, startOfDay } from './rent-schedule';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import {
@@ -26,6 +27,7 @@ interface LeaseToBill {
   escalationRate: Prisma.Decimal | null;
   escalationMonth: number | null;
   status: AgreementStatus;
+  activatedAt?: Date | null;
   organizationId: string | null;
   tenantId: string;
   tenant?: {
@@ -134,39 +136,33 @@ export class RecurringBillingService {
     let skipped = 0;
     let failed = 0;
 
-    const leases = await this.leasesDueOn(organizationId, billingDate);
+    const due = await this.dueBillings(organizationId, billingDate);
 
-    for (const lease of leases) {
-      const skipReason = this.skipReason(lease, billingDate, billingPeriod);
+    for (const { lease, dueDate, period } of due) {
+      const key = period === billingPeriod ? lease.id : `${lease.id}@${period}`;
+      const skipReason = this.skipReason(lease, dueDate, period);
       if (skipReason) {
-        details[lease.id] = `skipped: ${skipReason}`;
+        details[key] = `skipped: ${skipReason}`;
         skipped += 1;
         continue;
       }
 
       try {
-        const outcome = await this.billAgreement(
-          lease,
-          billingDate,
-          billingPeriod,
-        );
-        details[lease.id] = outcome.created
+        const outcome = await this.billAgreement(lease, dueDate, period);
+        details[key] = outcome.created
           ? `invoiced ${outcome.invoiceNumber}`
           : 'skipped: already billed for this period';
         if (outcome.created) created += 1;
         else skipped += 1;
       } catch (error) {
-        // A unique-constraint failure is the idempotency guard doing its job,
-        // not a failure worth alarming anyone about — but only if it is *our*
-        // constraint. The invoice-number constraint also exists, and treating a
-        // number collision as "already billed" silently loses a tenant's invoice
-        // until someone notices the shortfall.
         const message = error instanceof Error ? error.message : String(error);
+        // The unique (lease, period) constraint firing is not a failure — it is
+        // the guarantee working, e.g. when two runs overlap.
         if (message.includes('billingPeriod')) {
-          details[lease.id] = 'skipped: already billed for this period';
+          details[key] = 'skipped: already billed for this period';
           skipped += 1;
         } else {
-          details[lease.id] = `failed: ${message.slice(0, 200)}`;
+          details[key] = `failed: ${message.slice(0, 200)}`;
           failed += 1;
         }
       }
@@ -208,12 +204,15 @@ export class RecurringBillingService {
     }
   }
 
-  private async leasesDueOn(organizationId: string, onDate: Date) {
-    return this.prisma.agreement.findMany({
+  /**
+   * Every lease and period that should have an invoice by `onDate` and does not.
+   * Drafts are not billed; a renewed lease is billed until its term ends.
+   */
+  private async dueBillings(organizationId: string, onDate: Date) {
+    const leases = (await this.prisma.agreement.findMany({
       where: {
         organizationId,
-        status: { in: [AgreementStatus.ACTIVE, AgreementStatus.DRAFT] },
-        paymentDay: onDate.getDate(),
+        status: { in: [AgreementStatus.ACTIVE, AgreementStatus.RENEWED] },
       },
       include: {
         tenant: { select: { surname: true, otherNames: true } },
@@ -229,7 +228,53 @@ export class RecurringBillingService {
           },
         },
       },
-    }) as unknown as Promise<LeaseToBill[]>;
+    })) as unknown as LeaseToBill[];
+
+    const candidates = leases.flatMap((lease) =>
+      dueDatesAsOf(lease.paymentDay, onDate)
+        .filter(
+          (dueDate) =>
+            // Nothing is back-billed to before the lease was live here.
+            (!lease.activatedAt || dueDate >= startOfDay(lease.activatedAt)) &&
+            (lease.status !== AgreementStatus.RENEWED ||
+              (lease.endDate !== null && dueDate <= lease.endDate)),
+        )
+        .map((dueDate) => ({
+          lease,
+          dueDate,
+          period: billingPeriodOf(dueDate),
+        })),
+    );
+    if (candidates.length === 0) return [];
+
+    const periods = [...new Set(candidates.map((c) => c.period))];
+    const [invoices, runs] = await Promise.all([
+      this.prisma.invoice.findMany({
+        where: { organizationId, billingPeriod: { in: periods } },
+        select: { agreementId: true, billingPeriod: true },
+      }),
+      this.prisma.recurringBillingRun.findMany({
+        where: {
+          organizationId,
+          billingPeriod: { in: [...periods, billingPeriodOf(onDate)] },
+        },
+        select: { billingPeriod: true, details: true },
+      }),
+    ]);
+    const billed = new Set(
+      invoices.map((i) => `${i.agreementId}@${i.billingPeriod}`),
+    );
+    // A rent invoice that was deleted on purpose must not come back overnight.
+    for (const run of runs) {
+      for (const [key, outcome] of Object.entries(
+        (run.details ?? {}) as Record<string, string>,
+      )) {
+        if (!outcome.startsWith('invoiced')) continue;
+        billed.add(key.includes('@') ? key : `${key}@${run.billingPeriod}`);
+      }
+    }
+
+    return candidates.filter((c) => !billed.has(`${c.lease.id}@${c.period}`));
   }
 
   /**
@@ -266,7 +311,7 @@ export class RecurringBillingService {
     billingDate: Date,
     billingPeriod: string,
   ): Promise<{ created: boolean; invoiceNumber: string }> {
-    const rent = round2(this.rentFor(lease, billingDate));
+    const rent = round2(escalatedRent(lease, billingDate));
 
     const invoiceItems: Array<{
       particular: string;
@@ -388,34 +433,6 @@ export class RecurringBillingService {
     return { created: true, invoiceNumber: invoice.invoiceNumber };
   }
 
-  /**
-   * Rent for the period, after any escalation the lease calls for.
-   *
-   * Escalation is applied only once the lease has been running a full year and
-   * only in the month it nominates, so a lease activated in March does not
-   * silently jump in its first October.
-   */
-  private rentFor(lease: LeaseToBill, billingDate: Date): number {
-    const base = Number(lease.rentAmount);
-    const rate = Number(lease.escalationRate ?? 0);
-    const month = billingDate.getMonth() + 1;
-
-    if (
-      rate <= 0 ||
-      !lease.escalationMonth ||
-      lease.escalationMonth !== month
-    ) {
-      return base;
-    }
-
-    const monthsRunning =
-      (billingDate.getFullYear() - lease.startDate.getFullYear()) * 12 +
-      (month - (lease.startDate.getMonth() + 1));
-    if (monthsRunning < 12) return base;
-
-    return round2(base * (1 + rate / 100));
-  }
-
   findRuns(organizationId?: string, limit = 50) {
     return this.prisma.recurringBillingRun.findMany({
       where: organizationId ? { organizationId } : {},
@@ -423,10 +440,4 @@ export class RecurringBillingService {
       take: limit,
     });
   }
-}
-
-function startOfDay(date: Date): Date {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  return result;
 }

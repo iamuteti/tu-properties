@@ -5,6 +5,10 @@
 
 This guide outlines how to test the multi-tenant functionality using the provided seed data.
 
+> The demo seed refuses to overwrite a database that already has organizations. On a
+> development database, set `ALLOW_DEMO_RESET=true` in `backend/.env` to re-run it. It never
+> runs with `NODE_ENV=production`.
+
 ## 1. Setup
 
 Ensure you have your database running and the `.env` file configured (see `backend/.env.example`).

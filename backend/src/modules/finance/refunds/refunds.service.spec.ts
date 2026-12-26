@@ -74,6 +74,7 @@ describe('RefundsService', () => {
     };
 
     const models = {
+      $queryRaw: jest.fn(),
       payment: {
         findFirst: jest.fn().mockResolvedValue(payment),
         findMany: jest

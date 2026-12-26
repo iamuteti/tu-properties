@@ -9,7 +9,6 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { PublicGuard } from '@/common/guards/public.guard';
 import { Public } from '@/common/decorators/public.decorator';
@@ -20,9 +19,11 @@ import { Response } from 'express';
  * Auth endpoints.
  *
  * Rate limits (per client IP, in-memory):
- * - login / register / forgot-password / reset-password are the brute-force
+ * - login / forgot-password / reset-password are the brute-force
  *   and enumeration surface, so they get tight windows.
  */
+// There is deliberately no open `register` route: accounts are created by the
+// public trial signup (new organization) or by an organization's administrator.
 @Controller('auth')
 @UseGuards(PublicGuard)
 export class AuthController {
@@ -60,17 +61,6 @@ export class AuthController {
       ip: request.ip,
       userAgent: request.headers['user-agent'],
     });
-  }
-
-  @Post('register')
-  @Public()
-  @RateLimit({
-    limit: 5,
-    ttl: 60 * 60 * 1000,
-    message: 'Too many registrations from this address.',
-  })
-  async register(@Body() userData: Prisma.UserCreateInput, @Request() request) {
-    return this.authService.register(userData, request.res as Response);
   }
 
   @Post('forgot-password')

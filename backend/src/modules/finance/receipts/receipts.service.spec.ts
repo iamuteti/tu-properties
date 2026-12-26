@@ -45,10 +45,14 @@ describe('ReceiptsService', () => {
         id: 'pay-1',
         ...data,
       })),
+      update: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([]),
     };
 
     const models = {
+      $queryRaw: jest.fn(),
+      $executeRaw: jest.fn(),
       tenant: {
         findFirst: jest.fn().mockResolvedValue({ id: 'ten-1' }),
       },
@@ -67,7 +71,9 @@ describe('ReceiptsService', () => {
       creditNote: {
         aggregate: jest.fn().mockResolvedValue({ _sum: { totalAmount: 0 } }),
       },
+      agreement: { count: jest.fn().mockResolvedValue(1) },
       invoice: {
+        count: jest.fn().mockResolvedValue(1),
         findFirst: jest.fn().mockResolvedValue(invoice),
         findUnique: jest.fn().mockResolvedValue({ taxWithheldAmount: 0 }),
         update: jest.fn().mockImplementation(({ data }: any) => data),

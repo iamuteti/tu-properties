@@ -95,6 +95,7 @@ describe('CreditsService', () => {
     };
 
     const models = {
+      $queryRaw: jest.fn(),
       customerCredit,
       invoice,
       creditApplication,

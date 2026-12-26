@@ -10,7 +10,8 @@ import {
   Request,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
-import { Prisma, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
+import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { getTenantId } from '@/common/utils';
 import { Roles } from '@/common/decorators/roles.decorator';
@@ -31,44 +32,34 @@ export class UsersController {
 
   @Post()
   @Permissions('users.create')
-  async create(
-    @Body()
-    createUserDto: Prisma.UserCreateInput | Prisma.UserUncheckedCreateInput,
-    @Request() req,
-  ) {
+  async create(@Body() dto: CreateUserDto, @Request() req) {
     const tenantId = getTenantId(req);
-    const data = {
-      ...(createUserDto as Prisma.UserUncheckedCreateInput &
-        Record<string, unknown>),
-    };
+    const { password, organizationId, ...fields } = dto;
+    this.usersService.assertMayGrantRole(fields.role, tenantId);
 
     // Invite flow: when no password is supplied, mint a temporary one and
     // return it once so the admin can hand it to the new user (they must
     // change it; a real email invite flow is a follow-up).
-    let temporaryPassword: string | undefined;
-    if (!data.passwordHash) {
-      temporaryPassword = crypto.randomBytes(9).toString('base64url');
-      data.passwordHash = await bcrypt.hash(temporaryPassword, 10);
-    }
+    const temporaryPassword = password
+      ? undefined
+      : crypto.randomBytes(9).toString('base64url');
 
-    let user;
-    if (tenantId) {
-      // Org admins can only create users inside their own organization —
-      // never trust the client-supplied organization (id or relation).
-      const { organization, organizationId, ...rest } = data;
-      // `portalTenantId` (a self-service resident login) is passed through as a
-      // scalar; the service validates the tenant is in this organization and
-      // forces a non-staff role.
-      user = await this.usersService.create(
-        {
-          ...rest,
-          organization: { connect: { id: tenantId } },
-        } as Prisma.UserCreateInput,
-        tenantId,
-      );
-    } else {
-      user = await this.usersService.create(data as Prisma.UserCreateInput);
-    }
+    // Org admins can only create users inside their own organization.
+    const targetOrganization = tenantId ?? organizationId;
+
+    const user = await this.usersService.create(
+      {
+        ...fields,
+        passwordHash: await bcrypt.hash(password ?? temporaryPassword!, 10),
+        // An administrator vouches for the address. Without this the new
+        // login is refused as "email not verified" and no email is ever sent.
+        emailVerified: true,
+        ...(targetOrganization
+          ? { organization: { connect: { id: targetOrganization } } }
+          : {}),
+      },
+      tenantId,
+    );
 
     return temporaryPassword ? { user, temporaryPassword } : user;
   }
@@ -87,8 +78,8 @@ export class UsersController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  findOne(@Param('id') id: string, @Request() req) {
+    return this.usersService.findOneInScope(id, getTenantId(req));
   }
 
   @Get(':id/roles')
@@ -101,10 +92,11 @@ export class UsersController {
   @Permissions('users.update')
   update(
     @Param('id') id: string,
-    @Body() updateUserDto: Prisma.UserUpdateInput,
+    @Body() updateUserDto: UpdateUserDto,
     @Request() req,
   ) {
     const tenantId = getTenantId(req);
+    this.usersService.assertMayGrantRole(updateUserDto.role, tenantId);
     return this.usersService.update(id, updateUserDto, tenantId);
   }
 

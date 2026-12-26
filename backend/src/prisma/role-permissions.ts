@@ -315,6 +315,9 @@ const notificationsFull = (): ModulePermissions => ({
   run: true,
 });
 
+/** Recurring billing: `billing.run` is what lets a role run the rent cycle by hand. */
+const billingFull = (): ModulePermissions => ({ ...full(), run: true });
+
 /**
  * Module 12's employees, which need the one action `full()` deliberately omits.
  *
@@ -463,7 +466,7 @@ export const SYSTEM_ROLES: {
       refunds: full(),
       tax: full(),
       payables: full(),
-      billing: full(),
+      billing: billingFull(),
       // Reading their own notifications needs no permission beyond signing in;
       // running the reminder sweep does. `notificationsFull` is not `full()` — see its
       // comment and issue 121, because until `run` existed these routes were
@@ -783,7 +786,7 @@ export const SYSTEM_ROLES: {
       refunds: full(),
       tax: full(),
       payables: full(),
-      billing: full(),
+      billing: billingFull(),
       notifications: view(),
       // Module 18: money approvals are their job — the accountant is who
       // approves refunds and expenses below the director level.

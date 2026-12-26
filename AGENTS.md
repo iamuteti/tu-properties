@@ -49,6 +49,21 @@ npm run dev
 - Session lifetime is 1 hour in both modes (the `Session` row's `expiresAt` is what the JWT strategy checks), so
   either way the user signs in again hourly.
 
+## Security rules
+- There is no open registration route. Accounts come from the trial signup or an organization admin.
+- Controllers take **DTO classes**, never `Prisma.*Input` types: the ValidationPipe only strips unknown fields from classes.
+- A foreign id from a request body is checked with `assertOwnReferences` (`common/tenant-references.ts`) before it is connected.
+- `passwordHash`, `mfaSecret` and the token columns are omitted globally by `PrismaService`; opt in per query with `omit: { … : false }`.
+- The demo seed refuses a database that has organizations: set `ALLOW_DEMO_RESET=true` to re-run `db:seed` / `db:seed:demo` on a dev database.
+- Behind a proxy that is not on the same host, set `TRUST_PROXY`, or rate limits will key on the proxy's address.
+
+## Money rules
+- A payment is undone only through `reversePaymentWithin` (`finance/payment-reversal.ts`): it marks the payment reversed *before* re-settling invoices, voids the overpayment credit and reverses the ledger entries. Delete paths for payments and receipts go through it.
+- An invoice with live payments, credit applications or credit notes cannot be deleted or cancelled.
+- Lock invoice rows (`lockRows`, `finance/money-guards.ts`) before reading a balance you are about to change.
+- Every journal entry posted for a payment carries its id (`sourceRef.id`, or `sourceRef.paymentId` on receipts).
+- Recurring billing bills `ACTIVE` leases (and `RENEWED` ones to their end date). `rentAmount` is the rent at the lease start date; escalation compounds from there (`recurring/rent-schedule.ts`).
+
 ## Request bodies (`rawBody`)
 - The Stripe webhook verifies its signature over the untouched request bytes, and those come from Nest's own
   parser: `NestFactory.create(AppModule, { rawBody: true })` in `backend/src/main.ts`. `req.body` stays a parsed

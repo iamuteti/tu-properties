@@ -19,6 +19,17 @@ export class PrismaService
 
     super({
       adapter,
+      // Credential columns never leave the database unless a query asks for
+      // them by name (`omit: { passwordHash: false }`). This also covers every
+      // nested `include: { user: true }`.
+      omit: {
+        user: {
+          passwordHash: true,
+          mfaSecret: true,
+          resetPasswordToken: true,
+          verifyEmailToken: true,
+        },
+      },
     });
   }
 

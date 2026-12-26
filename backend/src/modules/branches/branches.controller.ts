@@ -14,6 +14,7 @@ import { BranchesService } from './branches.service';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { getTenantId } from '@/common/utils';
 import { Permissions } from '@/common/decorators/permissions.decorator';
+import { CreateBranchDto, UpdateBranchDto } from './dto/branch.dto';
 import { Prisma } from '@prisma/client';
 
 /**
@@ -28,8 +29,11 @@ export class BranchesController {
 
   @Post()
   @Permissions('branches.create')
-  create(@Body() data: Prisma.BranchCreateInput, @Request() req) {
-    return this.branchesService.create(data, getTenantId(req));
+  create(@Body() data: CreateBranchDto, @Request() req) {
+    return this.branchesService.create(
+      data as Prisma.BranchCreateInput,
+      getTenantId(req),
+    );
   }
 
   @Get()
@@ -55,7 +59,7 @@ export class BranchesController {
   @Permissions('branches.update')
   update(
     @Param('id') id: string,
-    @Body() data: Prisma.BranchUpdateInput,
+    @Body() data: UpdateBranchDto,
     @Request() req,
   ) {
     return this.branchesService.update(id, data, getTenantId(req));

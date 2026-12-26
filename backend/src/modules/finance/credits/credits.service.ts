@@ -8,6 +8,7 @@ import { PrismaService } from '@/prisma/prisma.service';
 import { assertTenantRecord, requireRecord } from '@/common/utils';
 import { allocateToInvoice, round2 } from '../invoice-allocation';
 import { syncInvoiceSettlement } from '../invoice-settlement';
+import { lockRows } from '../money-guards';
 
 type Tx = Prisma.TransactionClient;
 
@@ -235,6 +236,7 @@ export class CreditsService {
     tx: Tx,
   ) {
     const where = tenantId ? { id, organizationId: tenantId } : { id };
+    await lockRows(tx, 'customer_credits', [id]);
     const credit = await requireRecord(
       tx.customerCredit.findFirst({ where }),
       'Credit',
@@ -259,11 +261,20 @@ export class CreditsService {
       tx,
     );
 
+    await lockRows(
+      tx,
+      'invoices',
+      invoices.map((invoice) => invoice.id),
+    );
+
     let remaining = budget;
     const applications: { invoiceId: string; amount: number }[] = [];
 
-    for (const invoice of invoices) {
+    for (const candidate of invoices) {
       if (remaining <= 0) break;
+      const invoice =
+        (await tx.invoice.findFirst({ where: { id: candidate.id } })) ??
+        candidate;
       const allocation = allocateToInvoice(
         {
           totalAmount: Number(invoice.totalAmount),
@@ -329,14 +340,22 @@ export class CreditsService {
    * given rather than re-sorted — the caller asked for that order.
    */
   private async outstandingInvoices(
-    credit: { tenantId: string | null; landlordId: string | null },
+    credit: {
+      tenantId: string | null;
+      landlordId: string | null;
+      organizationId: string | null;
+    },
     invoiceIds?: string[],
     tx: Tx = this.prisma,
   ) {
+    const organization = credit.organizationId
+      ? { organizationId: credit.organizationId }
+      : {};
     if (invoiceIds?.length) {
       const explicit = await tx.invoice.findMany({
         where: {
           id: { in: invoiceIds },
+          ...organization,
           ...(credit.tenantId && {
             agreement: { tenantId: credit.tenantId },
           }),
@@ -350,8 +369,14 @@ export class CreditsService {
       return explicit.sort((a, b) => byId.get(a.id)! - byId.get(b.id)!);
     }
 
+    // A credit for a named customer has nothing to match invoices by.
+    if (!credit.tenantId && !credit.landlordId) {
+      throw new BadRequestException('Choose the invoices to apply it to');
+    }
+
     return tx.invoice.findMany({
       where: {
+        ...organization,
         status: { in: ['PENDING', 'PARTIALLY_PAID', 'OVERDUE'] },
         balanceAmount: { gt: 0 },
         ...(credit.tenantId

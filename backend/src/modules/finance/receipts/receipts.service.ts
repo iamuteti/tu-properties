@@ -1,4 +1,11 @@
 import {
+  assertPositiveAmount,
+  assertUnusedMpesaCodes,
+  lockRows,
+} from '../money-guards';
+import { reversePaymentWithin } from '../payment-reversal';
+import { assertOwnReferences } from '@/common/tenant-references';
+import {
   BadRequestException,
   Injectable,
   NotFoundException,
@@ -112,6 +119,16 @@ export class ReceiptsService {
     },
     tenantId?: string,
   ) {
+    await assertOwnReferences(this.prisma, tenantId, {
+      invoice: (data.payments ?? []).map((payment) => payment.invoiceId),
+      agreement: (data.payments ?? []).map((payment) => payment.agreementId),
+    });
+
+    assertPositiveAmount(data.amountReceived, 'Amount received');
+    for (const payment of data.payments ?? []) {
+      assertPositiveAmount(payment.amount, 'Payment amount');
+    }
+
     const receiptData: Prisma.ReceiptCreateInput = {
       receiptId: data.receiptId || this.generateReceiptNumber(),
       receiptType: (data.receiptType as any) || 'ApplyToInvoice',
@@ -250,12 +267,28 @@ export class ReceiptsService {
     // lands or nothing does. Invoice balances are only updated for invoices we
     // own — a receipt can never apply money to another tenant's invoice.
     return this.prisma.$transaction(async (tx) => {
+      // Checked before anything is written, so the lines of this receipt may
+      // share one code (a single transfer split over several invoices).
+      const mpesa = data.paymentMethod === 'MPESA';
+      await assertUnusedMpesaCodes(tx, tenantId, [
+        ...(mpesa ? [data.refNo, data.paymentRefNo] : []),
+        ...(data.payments ?? []).flatMap((payment) => [
+          payment.mpesaReceiptNumber,
+          payment.paymentMethod === 'MPESA' ? payment.paymentReference : null,
+        ]),
+      ]);
+      await lockRows(
+        tx,
+        'invoices',
+        (data.payments ?? []).map((payment) => payment.invoiceId),
+      );
+
       const receipt = await tx.receipt.create({ data: receiptData });
 
       // Money applied to a specific invoice relieves AR; any part of the
       // receipt that is not allocated is posted on-account so the cash is
       // still reflected in the ledger.
-      let unallocated = 0;
+      const onAccount: { id: string; amount: number }[] = [];
 
       for (const payment of paymentsCreate) {
         const amount = this.round2(Number(payment.amount));
@@ -272,7 +305,7 @@ export class ReceiptsService {
         });
 
         if (!invoiceId) {
-          unallocated = this.round2(unallocated + amount);
+          onAccount.push({ id: createdPayment.id, amount });
           continue;
         }
 
@@ -330,6 +363,10 @@ export class ReceiptsService {
 
         // One definition of the money columns — see invoice-settlement.ts.
         await syncInvoiceSettlement(tx, invoice.id, tenantId);
+        await tx.payment.update({
+          where: { id: createdPayment.id },
+          data: { appliedAmount: amount },
+        });
 
         if (allocation.surplus > 0 && tenantId) {
           await this.creditsService.captureSurplus(
@@ -337,6 +374,7 @@ export class ReceiptsService {
               amount: allocation.surplus,
               reason: `Overpayment on invoice ${invoice.invoiceNumber}`,
               source: CustomerCreditSource.OVERPAYMENT,
+              sourcePaymentId: createdPayment.id,
               tenantId: invoice.agreement?.tenantId ?? undefined,
               landlordId: data.landlordId,
               currency: receipt.currency,
@@ -360,6 +398,7 @@ export class ReceiptsService {
               sourceRef: {
                 type: 'RECEIPT',
                 id: receipt.id,
+                paymentId: createdPayment.id,
                 number: receipt.receiptId,
               },
             },
@@ -369,10 +408,16 @@ export class ReceiptsService {
         }
       }
 
-      if (tenantId && unallocated > 0) {
+      // One entry per payment, so each can be reversed by itself. A receipt
+      // with no payment rows is posted whole.
+      const entries = paymentsCreate.length
+        ? onAccount
+        : [{ id: undefined, amount: 0 }];
+      for (const entry of tenantId ? entries : []) {
+        if (entry.amount <= 0) continue;
         await this.accountingService.postPaymentReceived(
           {
-            amount: unallocated,
+            amount: entry.amount,
             paymentDate: receipt.recordingDate,
             paymentMethod: receipt.paymentMethod as string,
             reference: receipt.refNo ?? undefined,
@@ -384,10 +429,11 @@ export class ReceiptsService {
             sourceRef: {
               type: 'RECEIPT',
               id: receipt.id,
+              ...(entry.id ? { paymentId: entry.id } : {}),
               number: receipt.receiptId,
             },
           },
-          tenantId,
+          tenantId!,
           tx,
         );
       }
@@ -438,27 +484,65 @@ export class ReceiptsService {
     );
   }
 
+  /** Removes the receipt and undoes every payment recorded on it. */
   async delete(id: string, tenantId?: string) {
-    if (tenantId) {
-      await assertTenantRecord(this.prisma.receipt, {
-        id,
-        organizationId: tenantId,
+    return this.prisma.$transaction((tx) => this.deleteWithin(tx, id, tenantId));
+  }
+
+  /** All or nothing: one receipt that cannot be undone stops the whole batch. */
+  async deleteMany(ids: string[], tenantId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.receipt.findMany({
+        where: {
+          id: { in: ids },
+          ...(tenantId && { organizationId: tenantId }),
+        },
+        select: { id: true },
       });
-      // A deleted receipt must not leave its cash movement in the ledger.
-      await this.accountingService.reverseEntriesForSource(id, tenantId);
-    }
-    return this.prisma.receipt.delete({
-      where: { id },
+      for (const row of rows) await this.deleteWithin(tx, row.id, tenantId);
+      return { deleted: rows.length };
     });
   }
 
-  async deleteMany(ids: string[], tenantId?: string) {
-    const where = tenantId
-      ? { id: { in: ids }, organizationId: tenantId }
-      : { id: { in: ids } };
-    const result = await this.prisma.receipt.deleteMany({
-      where,
-    });
-    return { deleted: result.count };
+  private async deleteWithin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    tenantId?: string,
+  ) {
+    const receipt = await requireRecord(
+      tx.receipt.findFirst({
+        where: { id, ...(tenantId && { organizationId: tenantId }) },
+        include: { payments: { select: { id: true, isReversed: true } } },
+      }),
+      'Receipt',
+    );
+    if (receipt.receiptCategory === 'Refund') {
+      throw new BadRequestException(
+        'A refund receipt records money paid out and cannot be deleted',
+      );
+    }
+    for (const payment of receipt.payments) {
+      if (!payment.isReversed) {
+        await reversePaymentWithin(
+          tx,
+          this.accountingService,
+          payment.id,
+          tenantId,
+          undefined,
+          true,
+        );
+      }
+      await tx.payment.delete({ where: { id: payment.id } });
+    }
+    // Whatever was posted against the receipt itself.
+    if (tenantId) {
+      await this.accountingService.reverseEntriesForSource(
+        id,
+        tenantId,
+        undefined,
+        tx,
+      );
+    }
+    return tx.receipt.delete({ where: { id } });
   }
 }

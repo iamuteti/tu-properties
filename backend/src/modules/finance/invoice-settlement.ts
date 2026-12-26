@@ -68,7 +68,14 @@ export async function livePaidAmountLegacySafe(
   if (allocated > 0) return allocated;
 
   const payments = await tx.payment.findMany({
-    where: { invoiceId, isReversed: false },
+    // Legacy rows only. A payment that wholly became credit has no allocation
+    // either, and must not count towards the invoice.
+    where: {
+      invoiceId,
+      isReversed: false,
+      allocations: { none: {} },
+      sourceCredits: { none: {} },
+    },
     select: { id: true, amount: true },
   });
   if (payments.length === 0) return 0;

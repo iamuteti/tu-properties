@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { assertNotNegative, lockRows } from '../money-guards';
+import { assertOwnReferences } from '@/common/tenant-references';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { assertTenantRecord, requireRecord } from '@/common/utils';
@@ -113,6 +115,27 @@ export class InvoicesService {
     },
     tenantId?: string,
   ) {
+    await assertOwnReferences(this.prisma, tenantId, {
+      agreement: [data.agreementId],
+      landlord: [data.landlordId],
+    });
+
+    assertNotNegative({
+      Amount: data.amount,
+      'Tax amount': data.vatAmount,
+      'Total amount': data.totalAmount,
+      'Paid amount': data.paidAmount,
+      Balance: data.balanceAmount,
+    });
+    for (const item of data.invoiceItems ?? []) {
+      assertNotNegative({
+        Quantity: item.qty,
+        'Unit cost': item.unitCost,
+        'Line total': item.lineTotal,
+        'Line tax': item.taxAmount,
+      });
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const issueDate = new Date(data.issueDate);
 
@@ -354,10 +377,39 @@ export class InvoicesService {
 
     // Cancelling an invoice reverses its auto-posted GL entry — a cancelled
     // sale must not leave revenue and AR standing in the ledger.
+    await assertOwnReferences(this.prisma, tenantId, {
+      agreement: [data.agreementId],
+      landlord: [data.landlordId],
+    });
+
+    assertNotNegative({
+      Amount: data.amount,
+      'Tax amount': data.vatAmount,
+      'Total amount': data.totalAmount,
+      'Paid amount': data.paidAmount,
+      Balance: data.balanceAmount,
+    });
+
     const previous = await this.prisma.invoice.findUnique({
       where: { id },
       select: { status: true },
     });
+    if (
+      previous?.status === 'CANCELLED' &&
+      data.status !== undefined &&
+      data.status !== 'CANCELLED'
+    ) {
+      // Its ledger entries are already reversed.
+      throw new BadRequestException(
+        'A cancelled invoice cannot be reopened. Raise a new one.',
+      );
+    }
+    if (data.status === 'CANCELLED' && previous?.status !== 'CANCELLED') {
+      await this.prisma.$transaction(async (tx) => {
+        await this.assertNothingSettled(tx, id);
+        await this.releaseUtilityCharges(tx, id);
+      });
+    }
     if (
       tenantId &&
       data.status === 'CANCELLED' &&
@@ -596,27 +648,76 @@ export class InvoicesService {
   }
 
   async delete(id: string, tenantId?: string) {
-    if (tenantId) {
-      await assertTenantRecord(this.prisma.invoice, {
-        id,
-        organizationId: tenantId,
+    return this.prisma.$transaction((tx) => this.deleteWithin(tx, id, tenantId));
+  }
+
+  /** All or nothing: one invoice that cannot be deleted stops the whole batch. */
+  async deleteMany(ids: string[], tenantId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.invoice.findMany({
+        where: {
+          id: { in: ids },
+          ...(tenantId && { organizationId: tenantId }),
+        },
+        select: { id: true },
       });
-      // Reverse the ledger effect first; deleting the invoice must not leave
-      // an orphan revenue/AR posting behind.
-      await this.accountingService.reverseEntriesForSource(id, tenantId);
-    }
-    return this.prisma.invoice.delete({
-      where: { id },
+      for (const row of rows) await this.deleteWithin(tx, row.id, tenantId);
+      return { deleted: rows.length };
     });
   }
 
-  async deleteMany(ids: string[], tenantId?: string) {
-    const where = tenantId
-      ? { id: { in: ids }, organizationId: tenantId }
-      : { id: { in: ids } };
-    const result = await this.prisma.invoice.deleteMany({
-      where,
+  private async deleteWithin(
+    tx: Prisma.TransactionClient,
+    id: string,
+    tenantId?: string,
+  ) {
+    await requireRecord(
+      tx.invoice.findFirst({
+        where: { id, ...(tenantId && { organizationId: tenantId }) },
+        select: { id: true },
+      }),
+      'Invoice',
+    );
+    await this.assertNothingSettled(tx, id);
+    await this.releaseUtilityCharges(tx, id);
+    if (tenantId) {
+      await this.accountingService.reverseEntriesForSource(
+        id,
+        tenantId,
+        undefined,
+        tx,
+      );
+    }
+    return tx.invoice.delete({ where: { id } });
+  }
+
+  /** Money recorded against an invoice has to be undone before the invoice. */
+  private async assertNothingSettled(tx: Prisma.TransactionClient, id: string) {
+    await lockRows(tx, 'invoices', [id]);
+    const [payments, credits, creditNotes] = await Promise.all([
+      tx.payment.count({
+        where: {
+          isReversed: false,
+          OR: [{ invoiceId: id }, { allocations: { some: { invoiceId: id } } }],
+        },
+      }),
+      tx.creditApplication.count({ where: { invoiceId: id } }),
+      tx.creditNote.count({ where: { invoiceId: id, status: 'ISSUED' } }),
+    ]);
+    if (payments + credits + creditNotes > 0) {
+      throw new BadRequestException(
+        'This invoice has payments or credits against it. Reverse them first.',
+      );
+    }
+  }
+
+  private async releaseUtilityCharges(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+  ) {
+    await tx.utilityCharge.updateMany({
+      where: { invoiceId },
+      data: { status: 'PENDING', invoiceId: null },
     });
-    return { deleted: result.count };
   }
 }

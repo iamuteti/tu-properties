@@ -83,24 +83,23 @@ Then migrate + seed (from `backend/`, with the production `.env` in place):
 cd /var/www/tu-properties/backend
 npm run db:generate      # Prisma client — see section 4.1
 npm run db:migrate       # prisma migrate deploy
-npm run db:seed          # super admin + system roles + demo organizations
+npm run db:seed:roles    # system roles + permissions
 ```
 
-What `db:seed` creates:
+Then create the platform administrator. Nothing is created with a default
+password:
 
-- Super Admin `admin@tuproperties.co.ke` / `Password123!` — **log in immediately
-  after deploy and change this password**
-- The thirteen system roles with their permission matrix
-- The demo organizations (Rohi Estate Management and Westhill Properties) and
-  their demo data
+```bash
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-unique-password' npm run db:create-admin
+```
 
-If you want an **empty** production database instead of the demo dataset, run
-only `npm run db:seed:roles` (roles + permissions) and create the first
-organization through the UI.
+Running it again for the same email resets that password and signs the account
+out everywhere. Create the organizations through the UI.
 
-> Do NOT run `npm run db:seed:demo` against a live database — it deletes every
-> organization and re-seeds the demo markets (Kenya and the United States by
-> default) with the public `Password123!` password. Use it only on a staging copy.
+> **Never run `db:seed` or `db:seed:demo` on the production server.** They delete
+> every organization and create demo logins with a public password. Both refuse
+> when `NODE_ENV=production`, or when organizations exist and
+> `ALLOW_DEMO_RESET=true` is not set.
 
 ## 3. Production Environment Variables
 
@@ -143,8 +142,8 @@ AUTH_MODE="cookie"
 DATABASE_URL="postgresql://tu_properties:STRONG_PASSWORD@127.0.0.1:5432/tu-properies?schema=public"
 
 # JWT — generate: openssl rand -base64 48
-# If this is unset the API falls back to the literal "superSecretKey".
-# Never deploy without it.
+# The API refuses to start if this is unset, or (in production) shorter than
+# 32 characters.
 JWT_SECRET="<strong-random-value>"
 
 # Module 17 — encrypts the SMS provider credentials stored in the database.
@@ -539,7 +538,7 @@ PostgreSQL (5432) stays bound to localhost.
    `sudo mkdir -p /var/lib/tu-properties/uploads && sudo chown -R $USER:$USER /var/lib/tu-properties/uploads` (step 4.4)
 6. Backend:
    `cd backend && npm ci --include=dev --legacy-peer-deps && npm run db:generate && npm run build`,
-   then `npm run db:migrate` and `npm run db:seed` (step 2)
+   then `npm run db:migrate`, `npm run db:seed:roles` and `npm run db:create-admin` (step 2)
 7. Frontend: `cd frontend && npm ci && npm run build`
    (the production `.env` must already be in place — `NEXT_PUBLIC_*` is baked
    in at build time)
@@ -561,8 +560,8 @@ PostgreSQL (5432) stays bound to localhost.
 9. Configure nginx + SSL (step 5); point DNS A records to the VPS IP
    (`properties.tuhame.co.ke`, `api-properties.tuhame.co.ke`)
 10. Enable firewall (step 6)
-11. Log in as `admin@tuproperties.co.ke` / `Password123!` and change the
-    password; create the real organization and users through the UI
+11. Log in as the administrator from step 6; create the real organization and
+    users through the UI
 12. Configure SMTP (email) and the SMS provider in the admin panel — the
     credentials are stored encrypted in the database, not in `.env`
 13. Verify the landing page shows the intended markets and currencies
@@ -575,7 +574,7 @@ PostgreSQL (5432) stays bound to localhost.
       confirms `CORS_ORIGINS` and `NEXT_PUBLIC_BACKEND_URL`)
 - [ ] The session survives a page reload (the httpOnly `auth_token` cookie is
       sent — confirms HTTPS and same-site cookies)
-- [ ] Log in as `admin@tuproperties.co.ke`; the password is changed
+- [ ] No account uses the demo password `Password123!`
 - [ ] Create a property, a unit and a lease through the app
 - [ ] Upload a document — confirms the storage driver (a file in
       `/var/lib/tu-properties/uploads`, or an object in the S3 bucket) and the

@@ -418,7 +418,12 @@ export class AccountingService {
       where: {
         organizationId: tenantId,
         status: 'POSTED',
-        sourceRef: { path: ['id'], equals: sourceId },
+        // A receipt's entries carry the receipt as `id` and the individual
+        // payment as `paymentId`, so either one can be reversed.
+        OR: [
+          { sourceRef: { path: ['id'], equals: sourceId } },
+          { sourceRef: { path: ['paymentId'], equals: sourceId } },
+        ],
       },
       select: { id: true },
     });

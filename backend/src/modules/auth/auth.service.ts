@@ -11,7 +11,6 @@ import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
-import { Prisma } from '@prisma/client';
 import { Response } from 'express';
 import { TOTP, Secret } from 'otpauth';
 
@@ -234,18 +233,6 @@ export class AuthService {
       : { sessionId: jti };
   }
 
-  async register(data: Prisma.UserCreateInput, res: Response) {
-    const salt = await bcrypt.genSalt();
-    const hashedPassword = await bcrypt.hash(data.passwordHash, salt);
-
-    const newUser = await this.usersService.create({
-      ...data,
-      passwordHash: hashedPassword,
-    });
-
-    return this.login(newUser, res);
-  }
-
   /** Fetch the full user (incl. organization + subscription.enabledModules) for the current session. */
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -460,7 +447,7 @@ export class AuthService {
    * cannot strip the second factor.
    */
   async mfaDisable(userId: string, code: string) {
-    const user = await this.usersService.findOne(userId);
+    const user = await this.usersService.findOneWithMfaSecret(userId);
     if (!user) throw new UnauthorizedException('User not found');
     if (!user.mfaEnabled || !user.mfaSecret) {
       throw new BadRequestException('MFA is not enabled for this account');
@@ -509,7 +496,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid MFA challenge token');
     }
 
-    const user = await this.usersService.findOne(payload.sub);
+    const user = await this.usersService.findOneWithMfaSecret(payload.sub);
     if (!user || !user.isActive || !user.mfaEnabled || !user.mfaSecret) {
       throw new UnauthorizedException('MFA is not enabled for this account');
     }
@@ -561,12 +548,12 @@ export class AuthService {
 
     // In a real product this would email the token. For now we return it in
     // the response so the flow can be exercised end-to-end in development.
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV === 'development') {
       this.logger.log('Password reset token issued for ' + user.email);
     }
     return {
       message: 'If that email exists, a reset link has been sent.',
-      ...(process.env.NODE_ENV !== 'production' && { resetToken: token }),
+      ...(process.env.NODE_ENV === 'development' && { resetToken: token }),
     };
   }
 

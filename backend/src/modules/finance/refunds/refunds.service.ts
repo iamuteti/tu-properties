@@ -6,6 +6,7 @@ import { AccountingService } from '../accounting/accounting.service';
 import { PAYMENT_METHOD_ACCOUNT } from '../accounting/chart-of-accounts';
 import { round2 } from '../invoice-allocation';
 import { syncInvoiceSettlement } from '../invoice-settlement';
+import { lockRows } from '../money-guards';
 import { CreditsService } from '../credits/credits.service';
 
 type Tx = Prisma.TransactionClient;
@@ -74,6 +75,8 @@ export class RefundsService {
     }
 
     const execute = async (client: Tx) => {
+      // Two refunds at once must not both see the full refundable amount.
+      await lockRows(client, 'payments', [data.paymentId]);
       const payment = await requireRecord(
         client.payment.findFirst({
           where: { id: data.paymentId, organizationId: tenantId },

@@ -4,6 +4,7 @@ import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { UsersService } from '../users/users.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { getJwtSecret } from '@/common/security/jwt-secret';
 
 const AUTH_COOKIE_NAME = 'auth_token';
 
@@ -17,7 +18,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private usersService: UsersService,
     private prisma: PrismaService,
   ) {
-    const secret = configService.get<string>('JWT_SECRET') || 'superSecretKey';
+    const secret = getJwtSecret(configService);
     super({
       // JWT now lives in an httpOnly cookie, so extract it from there rather
       // than from the Authorization header.
@@ -90,9 +91,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
       return {
         userId: payload.sub,
-        email: payload.email,
-        role: payload.role,
-        organizationId: payload.organizationId || user.organizationId,
+        email: user.email,
+        // Role and organization come from the user row, so a demotion or a
+        // move takes effect on the next request, not when the token expires.
+        role: user.role,
+        organizationId: user.organizationId,
         // Read from the *user row*, not the token: if a user is unlinked from a
         // tenant (or their portal access is revoked) the change takes effect on
         // their next request instead of persisting until the token expires.

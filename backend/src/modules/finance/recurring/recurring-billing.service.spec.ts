@@ -56,6 +56,7 @@ describe('RecurringBillingService', () => {
     };
 
     const invoice = {
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn().mockResolvedValue({}),
       delete: jest.fn().mockResolvedValue({}),
     };
@@ -227,36 +228,64 @@ describe('RecurringBillingService', () => {
     expect(run.leasesSkipped).toBe(1);
   });
 
-  it('applies escalation only in its month, and only after a year', async () => {
-    // Not yet a year in: no escalation.
-    prisma.agreement.findMany.mockResolvedValue([
-      {
-        ...lease,
+  const rentBilledOn = async (date: string, extra: object = {}) => {
+    invoices.create.mockClear();
+    prisma.agreement.findMany.mockResolvedValue([{ ...lease, ...extra }]);
+    await service.runForOrganization('org-1', new Date(date));
+    return invoices.create.mock.calls.map((call) => [
+      call[0].billingPeriod,
+      call[0].invoiceItems[0].lineTotal,
+    ]);
+  };
+
+  it('keeps an escalation once applied, and compounds each year', async () => {
+    const terms = { escalationRate: 10, escalationMonth: 10 };
+    // Not yet a year in.
+    expect(
+      await rentBilledOn('2026-10-01', {
+        ...terms,
         startDate: new Date('2026-03-01'),
-        escalationRate: 10,
-        escalationMonth: 10,
-      },
+      }),
+    ).toEqual([['2026-10', 20_000]]);
+    expect(await rentBilledOn('2026-09-01', terms)).toEqual([
+      ['2026-09', 20_000],
     ]);
-    await service.runForOrganization('org-1', new Date('2026-10-01'));
-    expect(invoices.create.mock.calls[0][0].invoiceItems[0].lineTotal).toBe(
-      20_000,
-    );
-
-    // A year in: 10% on.
-    invoices.create.mockClear();
-    prisma.agreement.findMany.mockResolvedValue([
-      { ...lease, escalationRate: 10, escalationMonth: 10 },
+    expect(await rentBilledOn('2026-10-01', terms)).toEqual([
+      ['2026-10', 22_000],
     ]);
-    await service.runForOrganization('org-1', new Date('2026-10-01'));
-    expect(invoices.create.mock.calls[0][0].invoiceItems[0].lineTotal).toBe(
-      22_000,
-    );
+    expect(await rentBilledOn('2026-11-01', terms)).toEqual([
+      ['2026-11', 22_000],
+    ]);
+    expect(await rentBilledOn('2027-10-01', terms)).toEqual([
+      ['2027-10', 24_200],
+    ]);
+  });
 
-    // Wrong month: untouched.
-    invoices.create.mockClear();
-    await service.runForOrganization('org-1', new Date('2026-11-01'));
-    expect(invoices.create.mock.calls[0][0].invoiceItems[0].lineTotal).toBe(
-      20_000,
-    );
+  it('catches up a missed run and handles short months', async () => {
+    expect(await rentBilledOn('2026-10-20')).toEqual([['2026-10', 20_000]]);
+    // Payment day 31: February bills on its last day.
+    expect(await rentBilledOn('2026-02-28', { paymentDay: 31 })).toEqual([
+      ['2026-02', 20_000],
+    ]);
+    // The job was down over month end.
+    expect(await rentBilledOn('2026-10-03', { paymentDay: 30 })).toEqual([
+      ['2026-09', 20_000],
+    ]);
+  });
+
+  it('does not bill twice, back-bill, or resurrect a deleted invoice', async () => {
+    expect(
+      await rentBilledOn('2026-10-20', {
+        activatedAt: new Date('2026-10-10'),
+      }),
+    ).toEqual([]);
+    prisma.recurringBillingRun.findMany.mockResolvedValueOnce([
+      { billingPeriod: '2026-10', details: { 'lease-1': 'invoiced INV-9' } },
+    ]);
+    expect(await rentBilledOn('2026-10-20')).toEqual([]);
+    prisma.invoice.findMany.mockResolvedValueOnce([
+      { agreementId: 'lease-1', billingPeriod: '2026-10' },
+    ]);
+    expect(await rentBilledOn('2026-10-20')).toEqual([]);
   });
 });

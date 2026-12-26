@@ -17,7 +17,8 @@ import {
   PaginationParams,
   TenantFilters,
 } from './tenants.service';
-import { Prisma, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
+import { CreateTenantDto, UpdateTenantDto } from './dto/tenant.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { getTenantId } from '@/common/utils';
 import { Roles } from '@/common/decorators/roles.decorator';
@@ -31,7 +32,7 @@ export class TenantsController {
   @Post()
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.PROPERTY_MANAGER)
   @Permissions('tenants.create')
-  create(@Body() createTenantDto: Prisma.TenantCreateInput, @Request() req) {
+  create(@Body() createTenantDto: CreateTenantDto, @Request() req) {
     const tenantId = getTenantId(req);
     return this.tenantsService.create(createTenantDto, tenantId);
   }
@@ -121,7 +122,7 @@ export class TenantsController {
   @Permissions('tenants.update')
   update(
     @Param('id') id: string,
-    @Body() updateTenantDto: Prisma.TenantUpdateInput,
+    @Body() updateTenantDto: UpdateTenantDto,
     @Request() req,
   ) {
     const tenantId = getTenantId(req);

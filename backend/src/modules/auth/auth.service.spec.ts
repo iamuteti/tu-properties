@@ -39,6 +39,7 @@ describe('AuthService', () => {
   let usersService: {
     findOne: jest.Mock;
     findOneByEmail: jest.Mock;
+    findOneWithMfaSecret: jest.Mock;
     findOneByResetToken: jest.Mock;
     create: jest.Mock;
     update: jest.Mock;
@@ -74,6 +75,8 @@ describe('AuthService', () => {
     usersService = {
       findOne: jest.fn(),
       findOneByEmail: jest.fn(),
+      // The same user as `findOne`, plus the TOTP seed.
+      findOneWithMfaSecret: jest.fn((id: string) => usersService.findOne(id)),
       findOneByResetToken: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),

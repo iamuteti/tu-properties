@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import * as fs from 'fs/promises';
@@ -36,6 +37,13 @@ async function bootstrap() {
   // `req.body` as a Buffer for every JSON request — every `@Body()` DTO then
   // sees `undefined` fields (this is what broke `POST /auth/login`).
   const app = await NestFactory.create(AppModule, { rawBody: true });
+
+  // Which proxy may tell us the client's address. The default covers nginx on
+  // the same host; the rate limiter keys on the resulting `req.ip`.
+  (app as NestExpressApplication).set(
+    'trust proxy',
+    process.env.TRUST_PROXY || 'loopback',
+  );
 
   // Parse request cookies so the JWT strategy can read the httpOnly auth cookie.
   app.use(cookieParser());
