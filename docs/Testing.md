@@ -113,9 +113,10 @@ Both organizations also get role logins, `<name>@rohi.co.ke` and
 `leasing`. Rohi also has `manager` (Property Manager) and `finance`
 (Accountant).
 
-**Purpose:** Rohi contains the **full demo dataset** (~120 landlords, ~100
-properties, ~2,400 units, ~1,800 tenants, plus rental agreements, invoices,
-payments, and receipts). Use it to verify list/filter/pagination behavior.
+**Purpose:** Rohi contains the **full demo dataset** (7 landlords, 11 managed
+buildings, 213 units, 197 tenants, plus leases, nine months of invoices,
+payments, receipts and ledger entries, and 6 houses for sale). Use it to verify
+list/filter/pagination behavior.
 
 ---
 
@@ -255,9 +256,11 @@ appear when their code is passed explicitly, e.g.
 
 ### Business Data
 - **Westhill Properties:** 1 property, 2 units, 2 tenants, 1 agreement, 2 invoices.
-- **Rohi Estate Management:** ~120 landlords, ~100 properties, ~2,400 units,
-  ~1,800 tenants, plus rental agreements, invoices, payments, and receipts.
-  Exact counts may vary slightly between seed runs (names/addresses are randomized).
+- **Rohi Estate Management:** 7 landlords, 11 managed buildings, 213 units and
+  197 tenants (written out in `backend/src/prisma/demo-portfolio.ts`), with nine
+  months of rent posted to the ledger and 6 houses for sale. The buildings are
+  the same on every run; resident names, payment dates and who is in arrears
+  vary. Every demo email address is on `example.com`.
   Since Module 6 the seed also produces **owner statements, owner charges and
   payouts** for the 12 landlords with the largest portfolios (~24 statements,
   ~20 charges, ~15 payouts) — generated from the payments it just created, so

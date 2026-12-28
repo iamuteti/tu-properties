@@ -1065,12 +1065,12 @@ export const METRICS = {
  */
 export const TESTIMONIALS = [
   {
-    quote: 'Rohi carries the whole dataset: 120 landlords, 100 properties, more than 2,500 units, more than 1,900 active tenancies and more than 15,000 invoices. Every balance on screen is computed from a payment row — nothing is typed in.',
+    quote: 'Rohi carries the whole dataset: 7 landlords, 11 managed buildings, 213 units, 197 active tenancies and nine months of rent, billed, paid and posted to the ledger. Every balance on screen is computed from a payment row — nothing is typed in.',
     author: 'Rohi Estate Management',
     role: 'Kenya · Enterprise organization',
     company: 'Seeded demo organization',
     city: 'Nairobi, Kenya',
-    unitsManaged: '100 properties · 2,500+ units',
+    unitsManaged: '11 buildings · 213 units',
     mandatoryLabel: 'Sign in and verify'
   },
   {

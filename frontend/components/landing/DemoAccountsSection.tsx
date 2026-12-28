@@ -50,7 +50,7 @@ const ALL_DEMO_MARKETS: DemoMarket[] = [
     plan: 'Enterprise',
     currency: 'KES',
     locale: 'en-KE',
-    summary: 'The full dataset: 100 properties, ~2,500 units, ~1,900 tenants and 15,000+ invoices — plus payroll, utilities, procurement, maintenance, owner statements and approval workflows.',
+    summary: 'The full dataset: 11 managed buildings, 213 units, 197 tenants and 1,700+ invoices — plus payroll, utilities, procurement, maintenance, owner statements and approval workflows.',
     accounts: [
       {
         role: 'Organization Administrator',

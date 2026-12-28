@@ -90,6 +90,14 @@ import {
   UNIT_TYPES,
 } from '@/common/contants';
 import { seedRoles } from './role-permissions';
+import { AccountingService } from '../modules/finance/accounting/accounting.service';
+import { ACCOUNT_CODES } from '../modules/finance/accounting/chart-of-accounts';
+import type { PrismaService } from './prisma.service';
+import {
+  createPortfolio,
+  createTenancies,
+  HISTORY_MONTHS,
+} from './demo-portfolio';
 import { seedPayrollRules } from './payroll-rules-seed';
 import {
   computePayslip,
@@ -157,98 +165,16 @@ export async function generateDemoData(
   organizationId: string,
 ) {
   console.log('Generating demo data for Rohi Estate Management...');
-  const orgPrefix = 'ROHI';
 
-  // ========== Landlords (120 landlords) ==========
-  console.log('Generating landlords...');
-  const landlords: Landlord[] = [];
-  for (let i = 1; i <= 120; i++) {
-    const name = randomName();
-    const landlord = await prisma.landlord.create({
-      data: {
-        code: `${orgPrefix}-LL${String(i).padStart(3, '0')}`,
-        name,
-        email: randomEmail(name),
-        phone: randomPhone(),
-        address: randomAddress(),
-        bankName:
-          activeProfile.banks[
-            Math.floor(Math.random() * activeProfile.banks.length)
-          ],
-        bankBranch:
-          activeProfile.bankBranches[
-            Math.floor(Math.random() * activeProfile.bankBranches.length)
-          ],
-        accountNumber: String(Math.floor(Math.random() * 10000000000)),
-        accountName: name,
-        taxPin: randomKraPin(),
-        vatRegistered: Math.random() > 0.7,
-        organizationId,
-      },
-    });
-    landlords.push(landlord);
-  }
-  console.log(`Generated ${landlords.length} landlords`);
-
-  // ========== Properties (100 properties - 90% residential, 10% commercial) ==========
-  console.log('Generating properties...');
-  const properties: Property[] = [];
-  for (let i = 1; i <= 100; i++) {
-    const landlord = landlords[Math.floor(Math.random() * landlords.length)];
-
-    // 90% residential, 10% commercial
-    const isResidential = Math.random() < 0.9;
-    const category = isResidential
-      ? PROPERTY_CATEGORIES.find((c) => c.value === 'residential')!
-      : PROPERTY_CATEGORIES[Math.floor(Math.random() * 4) + 1]; // Commercial, Industrial, Retail, Office
-
-    // Select property type based on category
-    let propertyType;
-    if (isResidential) {
-      // Residential: Apartment, House, Condo, Townhouse, Studio
-      const residentialTypes = PROPERTY_TYPES.filter((t) =>
-        ['apartment', 'house', 'condo', 'townhouse', 'studio'].includes(
-          t.value,
-        ),
-      );
-      propertyType =
-        residentialTypes[Math.floor(Math.random() * residentialTypes.length)];
-    } else {
-      // Commercial: Warehouse, Factory, Storefront, Office Space, Retail Space
-      const commercialTypes = PROPERTY_TYPES.filter((t) =>
-        [
-          'warehouse',
-          'factory',
-          'storefront',
-          'office-space',
-          'retail-space',
-        ].includes(t.value),
-      );
-      propertyType =
-        commercialTypes[Math.floor(Math.random() * commercialTypes.length)];
-    }
-
-    const property = await prisma.property.create({
-      data: {
-        code: `${orgPrefix}-PROP-${String(i).padStart(3, '0')}`,
-        name: randomPropertyName(i),
-        estateArea:
-          activeProfile.propertyPrefixes[
-            Math.floor(Math.random() * activeProfile.propertyPrefixes.length)
-          ],
-        country: activeProfile.name,
-        landlordId: landlord.id,
-        category: category.value,
-        type: propertyType.value,
-        mpesaPropertyPayNumber: String(Math.floor(Math.random() * 1000000)),
-        organizationId,
-        // Whether metered utilities ride the rent invoice on this property.
-        bundleUtilitiesWithRent: Math.random() < 0.3,
-      },
-    });
-    properties.push(property);
-  }
-  console.log(`Generated ${properties.length} properties`);
+  console.log('Generating landlords, properties and units...');
+  const { landlords, properties, units, lettings } = await createPortfolio(
+    prisma,
+    organizationId,
+    activeProfile,
+  );
+  console.log(
+    `Generated ${landlords.length} landlords, ${properties.length} properties, ${units.length} units`,
+  );
 
   // ========== Utility meters & rates (Module 14) ==========
   console.log('Generating utility meters and rates...');
@@ -349,158 +275,6 @@ export async function generateDemoData(
   }
   console.log('Utility meters and rates generated.');
 
-  // ========== Unit types, deposit rules and units (1500+ units) ==========
-  console.log('Generating unit types, deposit rules and units...');
-  const units: Unit[] = [];
-
-  /**
-   * The kinds of unit a property has, and what the owner asks as a deposit
-   * for each one.
-   *
-   * This is the onboarding picture: a property declares "1B, 2B, 3B" and the
-   * deposit that goes with each. A fifth of the properties take no deposit at
-   * all — that is a rule of zero, said on the record — and a few leave one of
-   * their kinds of unit with **no rule at all**, which is the "nobody has
-   * decided yet" case the agreement screen refuses to guess at.
-   */
-  interface DemoUnitType {
-    code: string;
-    name: string;
-    bedrooms: number | null;
-    bathrooms: number | null;
-    /** How many months of rent the owner asks for. */
-    months: number;
-  }
-
-  const RESIDENTIAL_UNIT_TYPES: DemoUnitType[] = [
-    { code: 'studio', name: 'Studio', bedrooms: 0, bathrooms: 1, months: 1 },
-    { code: '1B', name: 'One Bedroom', bedrooms: 1, bathrooms: 1, months: 1 },
-    { code: '2B', name: 'Two Bedroom', bedrooms: 2, bathrooms: 2, months: 2 },
-    { code: '3B', name: 'Three Bedroom', bedrooms: 3, bathrooms: 2, months: 2 },
-  ];
-  const COMMERCIAL_UNIT_TYPES: DemoUnitType[] = [
-    {
-      code: 'office',
-      name: 'Office',
-      bedrooms: null,
-      bathrooms: null,
-      months: 3,
-    },
-    {
-      code: 'shop',
-      name: 'Retail Space',
-      bedrooms: null,
-      bathrooms: null,
-      months: 3,
-    },
-    {
-      code: 'warehouse',
-      name: 'Warehouse',
-      bedrooms: null,
-      bathrooms: null,
-      months: 6,
-    },
-  ];
-
-  for (const property of properties) {
-    // Determine number of units per property
-    const unitsPerProperty = Math.floor(Math.random() * 30) + 10; // 10-40 units
-
-    const catalogue =
-      property.category === 'residential'
-        ? RESIDENTIAL_UNIT_TYPES
-        : COMMERCIAL_UNIT_TYPES;
-
-    const takesNoDeposit = Math.random() < 0.2;
-    const undecidedCode = takesNoDeposit
-      ? null
-      : catalogue[Math.floor(Math.random() * catalogue.length)].code;
-
-    const unitTypeIds = new Map<string, string>();
-    for (const spec of catalogue) {
-      const unitType = await prisma.propertyUnitType.create({
-        data: {
-          propertyId: property.id,
-          code: spec.code,
-          name: spec.name,
-          bedrooms: spec.bedrooms,
-          bathrooms: spec.bathrooms,
-        },
-      });
-      unitTypeIds.set(spec.code, unitType.id);
-
-      if (takesNoDeposit) {
-        // "This kind of unit takes no deposit" — a decision, on the record.
-        await prisma.propertyDepositRule.create({
-          data: {
-            unitTypeId: unitType.id,
-            amount: 0,
-            basis: 'FIXED',
-            months: null,
-          },
-        });
-      } else if (spec.code !== undecidedCode) {
-        // "One month's rent" and the like: the rule follows the rent, so an
-        // escalation does not leave the deposit securing nothing.
-        await prisma.propertyDepositRule.create({
-          data: {
-            unitTypeId: unitType.id,
-            amount: 0,
-            basis: 'RENT_MONTHS',
-            months: spec.months,
-          },
-        });
-      }
-    }
-
-    for (let i = 1; i <= unitsPerProperty; i++) {
-      // Determine base rent and unit type based on property category
-      let baseRent: number;
-      const spec = catalogue[Math.floor(Math.random() * catalogue.length)];
-
-      switch (spec.code) {
-        case 'studio':
-          baseRent = Math.floor(Math.random() * 30000) + 15000; // 15k-45k
-          break;
-        case '1B':
-          baseRent = Math.floor(Math.random() * 50000) + 25000; // 25k-75k
-          break;
-        case '2B':
-          baseRent = Math.floor(Math.random() * 80000) + 40000; // 40k-120k
-          break;
-        case '3B':
-          baseRent = Math.floor(Math.random() * 120000) + 60000; // 60k-180k
-          break;
-        case 'office':
-          baseRent = Math.floor(Math.random() * 300000) + 50000; // 50k-350k
-          break;
-        case 'shop':
-          baseRent = Math.floor(Math.random() * 200000) + 30000; // 30k-230k
-          break;
-        case 'warehouse':
-          baseRent = Math.floor(Math.random() * 500000) + 100000; // 100k-600k
-          break;
-        default:
-          baseRent = Math.floor(Math.random() * 100000) + 30000;
-      }
-
-      const unit = await prisma.unit.create({
-        data: {
-          code: `${property.code}-${String(i).padStart(3, '0')}`,
-          name: `Unit ${i}`,
-          propertyId: property.id,
-          unitTypeId: unitTypeIds.get(spec.code),
-          baseRent,
-          bedrooms: spec.bedrooms,
-          bathrooms: spec.bathrooms,
-          status: UnitStatus.VACANT, // Will be updated based on rental agreement
-        },
-      });
-      units.push(unit);
-    }
-  }
-  console.log(`Generated ${units.length} units`);
-
   // ========== Unit service charges (garbage, cleaning, security, etc.) ==========
   console.log('Generating unit service charges...');
   const serviceChargeTypes = [
@@ -510,19 +284,13 @@ export async function generateDemoData(
   ];
   let serviceChargeCount = 0;
   for (const unit of units) {
-    // Each unit gets 1–2 service charges.
-    const count = 1 + Math.floor(Math.random() * 2);
-    for (let s = 0; s < count; s += 1) {
-      const type =
-        serviceChargeTypes[
-          Math.floor(Math.random() * serviceChargeTypes.length)
-        ];
+    for (const type of serviceChargeTypes) {
       await prisma.unitServiceCharge.create({
         data: {
           unitId: unit.id,
           serviceUtilityAmenity: type.name,
           costPerArea: null,
-          totalCost: type.cost + Math.floor(Math.random() * 100),
+          totalCost: type.cost,
         },
       });
       serviceChargeCount += 1;
@@ -530,419 +298,23 @@ export async function generateDemoData(
   }
   console.log(`Generated ${serviceChargeCount} unit service charges.`);
 
-  // ========== Mark some units as occupied for demo ==========
-  // We DON'T set them to OCCUPIED here - we set status AFTER creating rental agreements
-  // to ensure consistency. For now, keep them as VACANT.
-  const occupiedUnits = units.slice(0, Math.floor(units.length * 0.75)); // 75% will be occupied
-
-  const tenants: Tenant[] = [];
-
-  for (let i = 1; i <= occupiedUnits.length; i++) {
-    const name = randomName();
-    const tenant = await prisma.tenant.create({
-      data: {
-        accountNumber: `${orgPrefix}-TEN-${String(i).padStart(4, '0')}`,
-        code: `${orgPrefix}-T${String(i).padStart(4, '0')}`,
-        surname: name.split(' ')[1],
-        otherNames: name.split(' ')[0],
-        email: randomEmail(name),
-        phone: randomPhone(),
-        town: activeProfile.cities[Math.floor(Math.random() * 5)],
-        status: TenantStatus.ACTIVE,
-        organizationId,
-      },
-    });
-    tenants.push(tenant);
-  }
-  console.log(`Generated ${tenants.length} tenants`);
-
-  // ========== Rental Agreements (all occupied units get agreements) ==========
-  console.log('Generating rental agreements...');
-  const agreements: (Agreement & { tenant: Tenant; unit: Unit })[] = [];
-  let agreementIndex = 0;
-  let depositInvoiceCount = 0;
-  let depositReceiptCount = 0;
-
-  for (let i = 0; i < occupiedUnits.length; i++) {
-    const unit = occupiedUnits[i];
-    const property = properties.find((p) => p.id === unit.propertyId)!;
-
-    // Determine agreement type based on property category
-    const isResidential = property.category === 'residential';
-    const agreementType = isResidential
-      ? AgreementType.RENTAL
-      : AgreementType.LEASE;
-
-    const tenant = tenants[i];
-    const startDate = new Date();
-    startDate.setDate(startDate.getDate() - Math.floor(Math.random() * 365));
-
-    // For leases (commercial), set a fixed end date; for rentals (residential), endDate is null (monthly)
-    let endDate: Date | null = null;
-    let termMonths: number | null = null;
-    let securityDeposit: number | null = null;
-
-    if (agreementType === AgreementType.LEASE) {
-      // Commercial lease: 1-3 year term
-      const years = Math.floor(Math.random() * 3) + 1;
-      endDate = new Date(startDate);
-      endDate.setFullYear(endDate.getFullYear() + years);
-      termMonths = years * 12;
-
-      // 90% of leases have security deposits
-      if (Math.random() < 0.9) {
-        securityDeposit = Number(unit.baseRent) * 2;
-      }
-    } else {
-      // Residential rental: monthly by default, but half get a 6-12 month term.
-      // A fixed term keeps the renewal path (and the expiry-reminder list)
-      // demonstrable, while rolling monthlies stay represented.
-      if (Math.random() < 0.5) {
-        const months = Math.floor(Math.random() * 7) + 6;
-        endDate = new Date(startDate);
-        endDate.setMonth(endDate.getMonth() + months);
-        termMonths = months;
-        securityDeposit = Number(unit.baseRent);
-      } else if (Math.random() < 0.3) {
-        securityDeposit = Number(unit.baseRent);
-      }
-    }
-
-    const agreement = await prisma.agreement.create({
-      data: {
-        code: `${orgPrefix}-RA-${String(agreementIndex + 1).padStart(4, '0')}`,
-        unitId: unit.id,
-        tenantId: tenant.id,
-        agreementType,
-        startDate,
-        endDate,
-        termMonths,
-        rentAmount: Number(unit.baseRent),
-        currency: activeProfile.currency,
-        paymentDay: 1,
-        securityDeposit,
-        // A standard notice period on every tenancy, so the portal's
-        // early-notice flag on a move-out request has something to compare to.
-        noticePeriodDays: 30,
-        status:
-          endDate && endDate < new Date()
-            ? AgreementStatus.EXPIRED
-            : AgreementStatus.ACTIVE,
-        organizationId,
-      },
-    });
-
-    // The deposit is billed on its own invoice and paid at move-in, the way the
-    // live flow does it when a lease is raised. The register reads "received"
-    // off that invoice, so a tenancy seeded without one shows a deposit nobody
-    // has paid.
-    if (securityDeposit && securityDeposit > 0) {
-      const depositAmount = Number(securityDeposit);
-      const depositInvoice = await prisma.invoice.create({
-        data: {
-          invoiceNumber: `INV-DEP-${String(depositInvoiceCount + 1).padStart(4, '0')}${randomString(4)}`,
-          agreementId: agreement.id,
-          billTo: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-          issueDate: startDate,
-          dueDate: startDate,
-          amount: depositAmount,
-          totalAmount: depositAmount,
-          paidAmount: depositAmount,
-          balanceAmount: 0,
-          currency: activeProfile.currency,
-          transactionClass: 'DEPOSIT',
-          status: InvoiceStatus.PAID,
-          memo: `Security deposit for agreement ${agreement.code}`,
-          invoiceItems: {
-            create: [
-              {
-                description: `Security deposit — ${unit.name}`,
-                quantity: 1,
-                unitPrice: depositAmount,
-                amount: depositAmount,
-                revenueExpenseItem: 'Deposit',
-              },
-            ],
-          },
-          organizationId,
-        },
-      });
-      depositInvoiceCount++;
-
-      // The estate received this deposit, so it is one of the methods where
-      // the money lands in an account of ours — never `DIRECT_REMIT`, which
-      // would say the money never reached us.
-      const depositMethod = SETTLED_PAYMENT_METHODS[
-        Math.floor(Math.random() * SETTLED_PAYMENT_METHODS.length)
-      ] as PaymentMethod;
-      const depositPayment = await prisma.payment.create({
-        data: {
-          agreementId: agreement.id,
-          invoiceId: depositInvoice.id,
-          paymentDate: startDate,
-          amount: depositAmount,
-          currency: activeProfile.currency,
-          paymentMethod: depositMethod,
-          paymentReference:
-            depositMethod === PaymentMethod.MPESA
-              ? randomString(10)
-              : `REF-${randomString(8)}`,
-          payee: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-          paidFrom:
-            depositMethod === PaymentMethod.MPESA ? 'M-PESA' : 'Bank Transfer',
-          paidTo: 'Operating Account',
-          paymentType: PaymentType.ApplyToBill,
-          recordedBy: 'Admin User',
-          organizationId,
-        },
-      });
-
-      await prisma.receipt.create({
-        data: {
-          receiptId: `REC-DEP-${String(depositReceiptCount + 1).padStart(4, '0')}${randomString(4)}`,
-          receiptType: ReceiptType.ApplyToInvoice,
-          receiptCategory: ReceiptCategory.General,
-          receivedFrom: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-          paymentMethod: depositMethod,
-          recordingDate: startDate,
-          amountReceived: depositAmount,
-          currency: activeProfile.currency,
-          tenantId: tenant.id,
-          landlordId: property.landlordId,
-          receiptTo: ReceiptTo.Landlord,
-          drtOrDrf: DRTOrDRF.DirectReceipt,
-          recordedBy: 'Admin User',
-          payments: { connect: { id: depositPayment.id } },
-          receiptLines: {
-            create: [
-              {
-                date: startDate,
-                invNo: depositInvoice.invoiceNumber,
-                particular: `Security deposit — ${unit.name}`,
-                invoiceTotal: depositAmount,
-                prevReceipts: 0,
-                amtDue: depositAmount,
-                payment: depositAmount,
-                newBalance: 0,
-                whtTax: 0,
-              },
-            ],
-          },
-          organizationId,
-        },
-      });
-      depositReceiptCount++;
-    }
-
-    // Update unit status based on rental agreement status
-    const unitStatus =
-      endDate && endDate < new Date() ? UnitStatus.VACANT : UnitStatus.OCCUPIED;
-    await prisma.unit.update({
-      where: { id: unit.id },
-      data: { status: unitStatus },
-    });
-
-    agreements.push({ ...agreement, tenant, unit });
-    agreementIndex++;
-  }
-  console.log(`Generated ${agreements.length} rental agreements`);
-
-  // ========== Invoices, Payments, and Receipts (for all occupied units) ==========
-  console.log('Generating invoices, payments, and receipts...');
-  const months = 9; // 9 months of data
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - months * 30);
-
-  let invoiceCount = 0;
-  let paymentCount = 0;
-  let receiptCount = 0;
-
-  // Create invoices for all occupied units (tenants with rental agreements)
-  for (let i = 0; i < occupiedUnits.length; i++) {
-    const unit = occupiedUnits[i];
-    const property = properties.find((p) => p.id === unit.propertyId)!;
-    const tenant = tenants[i]; // Each occupied unit has a corresponding tenant
-
-    // Find the rental agreement for this unit
-    const agreement = agreements.find((ra) => ra.unit.id === unit.id);
-    const agreementId = agreement ? agreement.id : null;
-
-    for (let month = 0; month < months; month++) {
-      const invoiceDate = new Date(startDate);
-      invoiceDate.setDate(invoiceDate.getDate() + month * 30);
-
-      // Skip some months randomly (10% chance)
-      if (Math.random() < 0.1) continue;
-
-      const dueDate = new Date(invoiceDate);
-      dueDate.setDate(dueDate.getDate() + 5); // Due 5 days after invoice
-
-      // Determine payment status
-      const isPaid = Math.random() > 0.15; // 85% paid
-      const isPartial = !isPaid && Math.random() > 0.5; // 50% of unpaid are partially paid
-
-      // The rent is quoted the way leases are quoted nearly everywhere: a base
-      // rent and a service charge. The two invoice lines foot to the total, so the
-      // breakdown and the headline figure agree - which is the whole point of
-      // having lines.
-      const invoiceTotal = Number(unit.baseRent);
-      const baseRent = Math.round(invoiceTotal * 0.85);
-      const serviceCharge = Number((invoiceTotal - baseRent).toFixed(2));
-
-      const paidAmount = isPaid
-        ? invoiceTotal
-        : isPartial
-          ? Math.floor(invoiceTotal * Math.random() * 0.8)
-          : 0;
-      const balanceAmount = invoiceTotal - paidAmount;
-
-      const invoice = await prisma.invoice.create({
-        data: {
-          invoiceNumber: `INV-${invoiceDate.getFullYear()}${String(invoiceDate.getMonth() + 1).padStart(2, '0')}-${invoiceCount}${randomString(4)}`,
-          agreementId,
-          // The invoice is denominated in the organization's currency. Left
-          // unset it takes the database default, which is a currency and not a
-          // blank - and a demo estate that bills in dollars while the schema
-          // says otherwise is a bug report nobody can reproduce.
-          currency: activeProfile.currency,
-          issueDate: invoiceDate,
-          dueDate,
-          amount: invoiceTotal,
-          totalAmount: invoiceTotal,
-          balanceAmount,
-          paidAmount,
-          status: isPaid
-            ? InvoiceStatus.PAID
-            : isPartial
-              ? InvoiceStatus.PARTIALLY_PAID
-              : InvoiceStatus.PENDING,
-          // The line items. A rent invoice that is a single number cannot be
-          // questioned, and "what am I paying for?" is answered by the breakdown -
-          // so the rent is split the way a lease quotes it: a base rent and a
-          // service charge. The two lines foot to the invoice total, so the
-          // breakdown and the total agree.
-          invoiceItems: {
-            create: [
-              {
-                description: `Base rent — ${unit.name} (${invoiceDate.toLocaleString('en-GB', { month: 'long', year: 'numeric' })})`,
-                revenueExpenseItem: 'Rent',
-                quantity: 1,
-                unitPrice: Number(baseRent),
-                amount: Number(baseRent),
-              },
-              {
-                description:
-                  'Service charge — common area upkeep and building services',
-                revenueExpenseItem: 'Service charge',
-                quantity: 1,
-                unitPrice: Number(serviceCharge),
-                amount: Number(serviceCharge),
-              },
-            ],
-          },
-          organizationId,
-        },
-      });
-      invoiceCount++;
-
-      // Create payment if invoice is paid or partially paid
-      if (paidAmount > 0) {
-        const paymentDate = new Date(invoiceDate);
-        paymentDate.setDate(
-          paymentDate.getDate() + Math.floor(Math.random() * 10) + 1,
-        ); // Payment 1-10 days after invoice
-
-        // The estate received this rent, so it is one of the methods where the
-        // money lands in an account of ours — never `DIRECT_REMIT`, which would
-        // say the money never reached us.
-        const paymentMethod = SETTLED_PAYMENT_METHODS[
-          Math.floor(Math.random() * SETTLED_PAYMENT_METHODS.length)
-        ] as PaymentMethod;
-
-        const payment = await prisma.payment.create({
-          data: {
-            agreementId,
-            invoiceId: invoice.id,
-            paymentDate,
-            amount: paidAmount,
-            currency: activeProfile.currency,
-            paymentMethod,
-            paymentReference:
-              paymentMethod === PaymentMethod.MPESA
-                ? randomString(10)
-                : `REF-${randomString(8)}`,
-            payee: `${tenant.surname} ${tenant.otherNames}`,
-            paidFrom:
-              paymentMethod === PaymentMethod.MPESA
-                ? 'M-PESA'
-                : 'Bank Transfer',
-            paidTo: 'Operating Account',
-            paymentType: PaymentType.ApplyToBill,
-            recordedBy: [
-              'MASHABAZI GIDEON',
-              'John Smith',
-              'Mary Johnson',
-              'Admin User',
-            ][Math.floor(Math.random() * 4)],
-            organizationId,
-          },
-        });
-        paymentCount++;
-
-        // Create receipt for payment
-        await prisma.receipt.create({
-          data: {
-            receiptId: `REC-${invoiceDate.getFullYear()}${String(invoiceDate.getMonth() + 1).padStart(2, '0')}-${receiptCount}${randomString(4)}`,
-            receiptType: ReceiptType.ApplyToInvoice,
-            receiptCategory: ReceiptCategory.Rent,
-            receivedFrom: `${tenant.surname} ${tenant.otherNames}`,
-            paymentMethod,
-            recordingDate: paymentDate,
-            amountReceived: paidAmount,
-            currency: activeProfile.currency,
-            tenantId: tenant.id,
-            landlordId: property.landlordId,
-            receiptTo: ReceiptTo.Landlord,
-            drtOrDrf: DRTOrDRF.DirectReceipt,
-            recordedBy: [
-              'MASHABAZI GIDEON',
-              'John Smith',
-              'Mary Johnson',
-              'Admin User',
-            ][Math.floor(Math.random() * 4)],
-            payments: { connect: { id: payment.id } },
-            // The particulars. A receipt is a document, and the document is the
-            // line: which invoice was settled, what was owed before, what it
-            // became afterwards. Without this the receipt is an amount with no
-            // explanation - and the tenant's file cannot answer "what did this
-            // payment settle?".
-            receiptLines: {
-              create: [
-                {
-                  date: paymentDate,
-                  invNo: invoice.invoiceNumber,
-                  particular: `Rent and service charge — ${unit.name} for ${invoiceDate.toLocaleString('en-GB', { month: 'long', year: 'numeric' })}`,
-                  invoiceTotal,
-                  prevReceipts: 0,
-                  amtDue: invoiceTotal,
-                  payment: paidAmount,
-                  newBalance: invoiceTotal - paidAmount,
-                  whtTax: 0,
-                },
-              ],
-            },
-            organizationId,
-          },
-        });
-        receiptCount++;
-      }
-    }
-  }
-
+  // ========== Residents, leases, rent and the ledger ==========
+  console.log('Generating residents, leases, rent history and ledger...');
+  const {
+    tenants,
+    agreements,
+    invoices: invoiceCount,
+    payments: paymentCount,
+    receipts: receiptCount,
+  } = await createTenancies(prisma, organizationId, activeProfile, lettings);
   console.log(
-    `Generated ${invoiceCount} invoices, ${paymentCount} payments, and ${receiptCount} receipts`,
+    `Generated ${tenants.length} residents, ${agreements} leases, ${invoiceCount} invoices, ${paymentCount} payments, ${receiptCount} receipts`,
   );
-  console.log('Demo data generation completed!');
+
+  // The window the owner statements and charges are dated within.
+  const months = HISTORY_MONTHS;
+  const startDate = new Date();
+  startDate.setMonth(startDate.getMonth() - (months - 1), 1);
 
   // ========== CRM: leads, contacts, communication history (Module 3) ==========
   console.log('Generating CRM leads and contacts...');
@@ -987,7 +359,7 @@ export async function generateDemoData(
     properties: properties.length,
     units: units.length,
     tenants: tenants.length,
-    agreements: agreements.length,
+    agreements,
     invoices: invoiceCount,
     payments: paymentCount,
     receipts: receiptCount,
@@ -1062,20 +434,24 @@ async function generateOwnerData(
   // are finished, so they are the ones an operator would actually run. Defined
   // before the charges so most charges can be dated inside them and actually
   // show up as deductions.
-  const periodEnds: Date[] = [];
-  for (let monthOffset = 1; monthOffset <= 2; monthOffset += 1) {
-    const end = new Date();
-    end.setMonth(end.getMonth() - monthOffset, 0);
-    end.setHours(23, 59, 59, 999);
-    periodEnds.push(end);
-  }
-
-  const periods = periodEnds.map((periodEnd) => {
-    const periodStart = new Date(periodEnd);
-    periodStart.setMonth(periodStart.getMonth() - 1, 1);
-    periodStart.setHours(0, 0, 0, 0);
-    return { periodStart, periodEnd };
-  });
+  // One calendar month each, in UTC like the payment dates they gather.
+  const now = new Date();
+  const periods = [1, 2].map((monthsBack) => ({
+    periodStart: new Date(
+      Date.UTC(now.getFullYear(), now.getMonth() - monthsBack, 1),
+    ),
+    periodEnd: new Date(
+      Date.UTC(
+        now.getFullYear(),
+        now.getMonth() - monthsBack + 1,
+        0,
+        23,
+        59,
+        59,
+        999,
+      ),
+    ),
+  }));
 
   // Costs charged to owners, some already claimed by a statement, some still
   // waiting to be deducted from the next one.
@@ -1191,6 +567,8 @@ async function generateOwnerData(
           invoice: {
             organizationId,
             saleTransactionId: null,
+            // A deposit is held for the resident; it is not rent collected.
+            transactionClass: { not: 'DEPOSIT' },
             OR: [
               { landlordId: landlord.id },
               {
@@ -1310,7 +688,7 @@ async function generateOwnerData(
 
       // The oldest statement gets paid in full; the recent one is left partly
       // open so the dashboard has something genuinely outstanding.
-      if (index === periodEnds.length - 1) {
+      if (index === periods.length - 1) {
         const payoutAmount =
           Math.random() > 0.4
             ? netCents / 100
@@ -1396,13 +774,10 @@ async function generateSalesData(
   properties: Property[],
   buyerContactId: string | null,
 ) {
-  // Only properties without an open sale can carry one (enforced by the API).
-  const candidates = properties.filter(
-    (property) => property.type?.toLowerCase() !== 'land',
-  );
-  if (candidates.length < 6 || !buyerContactId) {
+  if (!buyerContactId) {
     return { sales: 0, installments: 0, commissions: 0 };
   }
+  const ledger = new AccountingService(prisma as unknown as PrismaService);
 
   const agents = await prisma.user.findMany({
     where: { organizationId },
@@ -1427,10 +802,33 @@ async function generateSalesData(
   let sequence = 1;
 
   for (const [index, stage] of stages.entries()) {
-    const property = candidates[index];
-    if (!property) break;
+    // New houses being sold, kept apart from the buildings the agency lets.
+    const property = await prisma.property.create({
+      data: {
+        // Listed below the managed buildings, which are what a visitor came for.
+        createdAt: daysFromNow(-1),
+        landlordId: properties[0].landlordId,
+        code: `ROHI-SALE-${String(index + 1).padStart(3, '0')}`,
+        name: `${activeProfile.code === 'KE' ? 'Tigoni Ridge' : activeProfile.propertyPrefixes[0]}, House ${index + 1}`,
+        estateArea:
+          activeProfile.code === 'KE'
+            ? 'Tigoni'
+            : activeProfile.propertyPrefixes[0],
+        country: activeProfile.name,
+        category: 'residential',
+        type: 'house',
+        organizationId,
+      },
+    });
 
-    const agreedPrice = 40_000_000 + index * 7_500_000;
+    // Priced in shillings, scaled to the market's rents elsewhere.
+    const price = (shillings: number) =>
+      Math.round(
+        (shillings *
+          (activeProfile.monthlyRent.min + activeProfile.monthlyRent.max)) /
+          (getProfile('KE').monthlyRent.min + getProfile('KE').monthlyRent.max),
+      );
+    const agreedPrice = price(16_500_000 + index * 2_200_000);
     const isHandover = stage === 'HANDOVER';
 
     const sale = await prisma.saleTransaction.create({
@@ -1442,10 +840,10 @@ async function generateSalesData(
         buyerContactId,
         agentUserId: agentId,
         stage,
-        askingPrice: agreedPrice + 3_000_000,
+        askingPrice: agreedPrice + price(900_000),
         agreedPrice,
-        bookingFee: 500_000,
-        depositAmount: 5_000_000,
+        bookingFee: price(200_000),
+        depositAmount: price(2_000_000),
         commissionRate: 3,
         quotationDate: daysFromNow(-60 + index * 5),
         offerDate: stage === 'QUOTATION' ? null : daysFromNow(-55 + index * 5),
@@ -1467,7 +865,7 @@ async function generateSalesData(
 
     // Only the money stages need a schedule; earlier stages have nothing to bill.
     if (stage === 'RESERVATION' || stage === 'PAYMENT' || isHandover) {
-      const deposit = 5_000_000;
+      const deposit = price(2_000_000);
       const financed = agreedPrice - deposit;
       const count = 4;
       const per = Math.round((financed / count) * 100) / 100;
@@ -1487,8 +885,7 @@ async function generateSalesData(
           description: 'Deposit',
           amount: deposit,
           dueDate: daysFromNow(-40),
-          status: isHandover ? 'PAID' : 'SCHEDULED',
-          ...(isHandover ? { paidAt: daysFromNow(-40) } : {}),
+          status: 'SCHEDULED',
         },
       ];
 
@@ -1502,9 +899,17 @@ async function generateSalesData(
               ? Math.round((financed - per * (count - 1)) * 100) / 100
               : per,
           dueDate: daysFromNow(-10 + i * 30),
-          status: isHandover ? 'PAID' : 'SCHEDULED',
-          ...(isHandover ? { paidAt: daysFromNow(-10 + i * 30) } : {}),
+          status: 'SCHEDULED',
         });
+      }
+
+      // Whatever has fallen due is paid, and the rest of a completed sale with
+      // it. What is still to come stays scheduled and unbilled.
+      for (const row of rows) {
+        if (isHandover || row.dueDate <= new Date()) {
+          row.status = 'PAID';
+          row.paidAt = isHandover ? daysFromNow(-6) : row.dueDate;
+        }
       }
 
       await prisma.saleInstallment.createMany({ data: rows });
@@ -1516,12 +921,14 @@ async function generateSalesData(
         orderBy: { sequence: 'asc' },
       });
       for (const row of created) {
+        if (row.status !== 'PAID') continue;
+
         const invoice = await prisma.invoice.create({
           data: {
             invoiceNumber: `INV-SALE-${String(sequence).padStart(4, '0')}-${row.sequence}`,
             transactionClass: 'SALE',
             currency: activeProfile.currency,
-            billTo: 'Seeded buyer',
+            billTo: 'Samuel Gitonga Mburu',
             issueDate: daysFromNow(-12),
             dueDate: row.dueDate,
             amount: row.amount,
@@ -1546,25 +953,51 @@ async function generateSalesData(
           },
         });
 
+        await ledger.postInvoiceIssued(
+          {
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            issueDate: invoice.issueDate,
+            totalAmount: Number(row.amount),
+            incomeAccountCode: ACCOUNT_CODES.SALE_OF_PROPERTY_INCOME,
+          },
+          organizationId,
+        );
+
         await prisma.saleInstallment.update({
           where: { id: row.id },
           data: {
             invoiceId: invoice.id,
-            status: isHandover ? 'PAID' : 'INVOICED',
+            status: 'PAID',
           },
         });
 
-        if (isHandover) {
-          await prisma.payment.create({
+        {
+          const paidOn = row.paidAt ?? daysFromNow(-6);
+          const payment = await prisma.payment.create({
             data: {
               invoiceId: invoice.id,
+              paymentDate: paidOn,
               amount: row.amount,
               currency: activeProfile.currency,
-              paymentMethod: 'MPESA',
-              paymentReference: `SALE-PAY-${row.sequence}`,
+              paymentMethod: 'BANK_TRANSFER',
+              paymentReference: `FT-SALE-${sequence}${row.sequence}`,
               organizationId,
+              allocations: {
+                create: [{ invoiceId: invoice.id, amount: row.amount }],
+              },
             },
           });
+          await ledger.postPaymentReceived(
+            {
+              amount: Number(row.amount),
+              paymentDate: paidOn,
+              paymentMethod: 'BANK_TRANSFER',
+              description: `Payment applied to invoice ${invoice.invoiceNumber}`,
+              sourceRef: { type: 'PAYMENT', id: payment.id },
+            },
+            organizationId,
+          );
         }
       }
 
@@ -2190,7 +1623,7 @@ async function generateMaintenanceData(
   const assignee = technician?.id ?? maintenanceManager?.id;
 
   const properties = await prisma.property.findMany({
-    where: { organizationId },
+    where: { organizationId, units: { some: {} } },
     orderBy: { createdAt: 'asc' },
     take: 4,
     select: {
@@ -4642,6 +4075,7 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
     // Utility meters, readings and tariffs (Module 14). After Finance, because the
     // seeded consumption charges link to real invoices.
     await generateUtilitiesData(prisma, rohiOrg.id);
+    await postUtilityInvoices(prisma, rohiOrg.id);
 
     // Contract register (Module 15). Last of the data generators, because its lease
     // and sale contracts point at rows Finance and Sales have already created, and
@@ -5412,7 +4846,7 @@ async function generateFacilitiesData(
   organizationId: string,
 ) {
   const properties = await prisma.property.findMany({
-    where: { organizationId },
+    where: { organizationId, units: { some: {} } },
     orderBy: { code: 'asc' },
     select: { id: true, code: true, name: true },
   });
@@ -6441,7 +5875,7 @@ async function generateUtilitiesData(
   organizationId: string,
 ) {
   const properties = await prisma.property.findMany({
-    where: { organizationId },
+    where: { organizationId, units: { some: {} } },
     orderBy: { code: 'asc' },
     select: { id: true, code: true, name: true },
   });
@@ -7072,6 +6506,30 @@ async function resolveDemoRate(
  *   and the contract is still running. That is the state an expiry-only register
  *   reports as healthy.
  */
+/** The ledger entry the app would have written for each utility invoice. */
+async function postUtilityInvoices(
+  prisma: PrismaClient,
+  organizationId: string,
+) {
+  const ledger = new AccountingService(prisma as unknown as PrismaService);
+  const invoices = await prisma.invoice.findMany({
+    where: { organizationId, transactionClass: 'UTILITY' },
+  });
+  for (const invoice of invoices) {
+    await ledger.postInvoiceIssued(
+      {
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        issueDate: invoice.issueDate,
+        totalAmount: Number(invoice.totalAmount),
+        vatAmount: Number(invoice.vatAmount ?? 0),
+        incomeAccountCode: ACCOUNT_CODES.UTILITY_INCOME,
+      },
+      organizationId,
+    );
+  }
+}
+
 async function generateContractsData(
   prisma: PrismaClient,
   organizationId: string,
@@ -8204,7 +7662,7 @@ async function generateAuditData(prisma: PrismaClient, organizationId: string) {
   );
 
   const properties = await prisma.property.findMany({
-    where: { organizationId },
+    where: { organizationId, units: { some: {} } },
     take: 3,
     select: { id: true, code: true, name: true },
   });
