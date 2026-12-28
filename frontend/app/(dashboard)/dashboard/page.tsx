@@ -179,7 +179,12 @@ export default function DashboardPage() {
                             <BarChart data={monthlyData}>
                                 <CartesianGrid strokeDasharray="3 3" />
                                 <XAxis dataKey="label" />
-                                <YAxis />
+                                <YAxis
+                                    width={52}
+                                    tickFormatter={(value: number) =>
+                                        Intl.NumberFormat('en', { notation: 'compact' }).format(value)
+                                    }
+                                />
                                 <Tooltip />
                                 <Legend />
                                 <Bar dataKey="charged" fill="var(--chart-1)" name="Charged" />

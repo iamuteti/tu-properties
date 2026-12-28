@@ -21,6 +21,15 @@ export class DashboardService {
       ? { property: { organizationId: tenantId } }
       : {};
 
+    // The chart is rent and utilities: a property sale or a held deposit would
+    // dwarf the month it landed in and is not a rental charge.
+    const rentalOnly = {
+      OR: [
+        { transactionClass: null },
+        { transactionClass: { notIn: ['SALE', 'DEPOSIT'] } },
+      ],
+    };
+
     const [
       propertyCount,
       landlordCount,
@@ -47,11 +56,20 @@ export class DashboardService {
         select: { propertyId: true, property: { select: { name: true } } },
       }),
       this.prisma.invoice.findMany({
-        where: { ...where, status: { not: 'DRAFT' } },
+        where: {
+          ...where,
+          status: { notIn: ['DRAFT', 'CANCELLED'] },
+          ...rentalOnly,
+        },
         select: { issueDate: true, totalAmount: true },
       }),
       this.prisma.payment.findMany({
-        where,
+        where: {
+          ...where,
+          isReversed: false,
+          // Money against a sale or a deposit is not rent collected.
+          OR: [{ invoiceId: null }, { invoice: rentalOnly }],
+        },
         select: { paymentDate: true, amount: true },
       }),
     ]);

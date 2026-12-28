@@ -179,7 +179,7 @@ export default function PaymentDetailPage() {
                 </Card>
             </div>
 
-            {payment.Agreement && (
+            {payment.agreement && (
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-lg">Lease</CardTitle>
@@ -196,13 +196,13 @@ export default function PaymentDetailPage() {
                             <TableBody>
                                 <TableRow>
                                     <TableCell className="font-mono">
-                                        {payment.Agreement.id.slice(-8)}
+                                        {payment.agreement.id.slice(-8)}
                                     </TableCell>
                                     <TableCell>
-                                        {payment.Agreement.unit?.name ?? "—"}
+                                        {payment.agreement.unit?.name ?? "—"}
                                     </TableCell>
                                     <TableCell>
-                                        {money(payment.Agreement.rentAmount)}
+                                        {money(payment.agreement.rentAmount)}
                                     </TableCell>
                                 </TableRow>
                             </TableBody>

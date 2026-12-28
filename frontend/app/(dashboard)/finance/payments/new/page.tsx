@@ -126,8 +126,8 @@ export default function NewPaymentPage() {
         // Auto-fill amount with balance due
         setValue("amount", Number(invoice.balanceAmount));
         // Auto-fill payee from lease tenant
-        if (invoice.Agreement?.tenant) {
-          const tenant = invoice.Agreement.tenant;
+        if (invoice.agreement?.tenant) {
+          const tenant = invoice.agreement.tenant;
           setValue("payee", `${tenant.surname} ${tenant.otherNames || ''}`.trim());
         }
       }

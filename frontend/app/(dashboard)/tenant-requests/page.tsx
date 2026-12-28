@@ -168,17 +168,17 @@ export default function TenantRequestsPage() {
                                                     : "Unknown tenant"}{" "}
                                                 ·{" "}
                                                 {request.tenant?.accountNumber}
-                                                {request.Agreement && (
+                                                {request.agreement && (
                                                     <>
                                                         {" · "}
                                                         <Link
-                                                            href={`/agreements/${request.Agreement.id}`}
+                                                            href={`/agreements/${request.agreement.id}`}
                                                             className="hover:underline"
                                                         >
-                                                            {request.Agreement.code}
+                                                            {request.agreement.code}
                                                         </Link>
-                                                        {request.Agreement.unit && (
-                                                            <> ({request.Agreement.unit.name})</>
+                                                        {request.agreement.unit && (
+                                                            <> ({request.agreement.unit.name})</>
                                                         )}
                                                     </>
                                                 )}

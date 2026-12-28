@@ -130,8 +130,8 @@ export default function InvoiceDetailPage() {
 
     const currency = invoice.currency || "KES";
     const fmt = (n: number | string | undefined) => Number(n ?? 0).toFixed(2);
-    const tenant = invoice.Agreement?.tenant;
-    const unit = invoice.Agreement?.unit;
+    const tenant = invoice.agreement?.tenant;
+    const unit = invoice.agreement?.unit;
     const payments = invoice.payments || [];
 
     return (

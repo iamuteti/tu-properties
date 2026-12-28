@@ -836,7 +836,7 @@ export interface Invoice {
     createdAt: string;
     updatedAt: string;
     landlord?: Landlord;
-    Agreement?: Agreement;
+    agreement?: Agreement;
     invoiceItems?: InvoiceItem[];
     payments?: Payment[];
 }
@@ -936,7 +936,7 @@ export interface Payment {
     /** The split of this payment across invoices. */
     allocations?: PaymentAllocation[];
     invoice?: Invoice;
-    Agreement?: Agreement;
+    agreement?: Agreement;
     receipt?: Receipt;
 }
 
@@ -1609,7 +1609,7 @@ export interface InspectionReport {
     notes?: string | null;
     items?: InspectionItem[];
     unit?: { id: string; name: string; property?: { id: string; name: string } } | null;
-    Agreement?: {
+    agreement?: {
         id: string;
         code: string;
         status: AgreementStatus;
@@ -1834,7 +1834,7 @@ export interface TenantRequest {
     AgreementId?: string | null;
     /** The tenancy the request is about, when it was raised against one. */
     agreementId?: string | null;
-    Agreement?: {
+    agreement?: {
         id: string;
         code: string;
         status: string;
