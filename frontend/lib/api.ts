@@ -163,7 +163,9 @@ api.interceptors.response.use(
       error.response?.status === 401 &&
       !url?.includes('/auth/logout') &&
       !url?.endsWith('/auth/profile') &&
-      !url?.includes('/auth/verify-email')
+      !url?.includes('/auth/verify-email') &&
+      // A dead reset link is reported on the page, not as an expired session.
+      !url?.includes('/auth/reset-password')
     ) {
       window.dispatchEvent(new CustomEvent('unauthorized'));
       if (process.env.NODE_ENV !== 'production') {
@@ -208,6 +210,10 @@ export const authApi = {
     // Email verification (Module 19 public trial signup).
     resendVerification: (email: string) =>
         api.post<{ message: string }>('/auth/resend-verification', { email }),
+    forgotPassword: (email: string) =>
+        api.post<{ message: string }>('/auth/forgot-password', { email }),
+    resetPassword: (token: string, newPassword: string) =>
+        api.post<{ message: string }>('/auth/reset-password', { token, newPassword }),
     verifyEmail: (token: string) =>
         api.get<{ message: string }>(`/auth/verify-email?token=${token}`),
 };
@@ -953,18 +959,13 @@ export const financeApi = {
 
     updateInvoice: (id: string, data: {
         landlordId?: string;
-        AgreementId?: string;
+        agreementId?: string;
         issueDate?: string;
         dueDate?: string;
         currency?: string;
         memo?: string;
         billTo?: string;
-        amount?: number;
-        vatAmount?: number;
-        totalAmount?: number;
-        paidAmount?: number;
-        balanceAmount?: number;
-        status?: Invoice['status'];
+        status?: 'CANCELLED';
     }) =>
         api.patch<Invoice>(`/finance/invoices/${id}`, data),
 

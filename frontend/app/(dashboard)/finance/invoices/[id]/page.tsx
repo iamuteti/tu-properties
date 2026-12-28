@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, Loader2, RefreshCw, Trash2, CheckCircle2, XCircle, RotateCcw } from "lucide-react";
+import { ChevronLeft, Loader2, RefreshCw, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -60,21 +60,16 @@ export default function InvoiceDetailPage() {
         loadInvoice();
     }, [loadInvoice]);
 
-    const runStatusChange = async (status: Invoice["status"]) => {
+    const handleCancel = async () => {
         if (!invoice) return;
-        const confirmText: Record<string, string> = {
-            PAID: `Mark ${invoice.invoiceNumber} as fully paid?`,
-            CANCELLED: `Cancel ${invoice.invoiceNumber}? This cannot be undone from the list.`,
-            PENDING: `Reopen ${invoice.invoiceNumber} as pending?`,
-        };
-        if (!confirm(confirmText[status])) return;
+        if (!confirm(`Cancel ${invoice.invoiceNumber}? This cannot be undone.`)) return;
         setIsBusy(true);
         setActionError(null);
         try {
-            await financeApi.updateInvoice(invoice.id, { status });
+            await financeApi.updateInvoice(invoice.id, { status: "CANCELLED" });
             await loadInvoice();
         } catch (err: any) {
-            setActionError(err.response?.data?.message || "Failed to update invoice status.");
+            setActionError(err.response?.data?.message || "Failed to cancel invoice.");
         } finally {
             setIsBusy(false);
         }
@@ -163,21 +158,17 @@ export default function InvoiceDetailPage() {
                 </div>
                 <div className="flex items-center gap-2">
                     {(invoice.status === "PENDING" || invoice.status === "PARTIALLY_PAID" || invoice.status === "OVERDUE") && (
-                        <Button onClick={() => runStatusChange("PAID")} disabled={isBusy}>
-                            <CheckCircle2 className="mr-2 h-4 w-4" />
-                            Mark as Paid
-                        </Button>
+                        <Link href={`/finance/payments/new?invoiceId=${invoice.id}`}>
+                            <Button disabled={isBusy}>
+                                <CheckCircle2 className="mr-2 h-4 w-4" />
+                                Record Payment
+                            </Button>
+                        </Link>
                     )}
                     {invoice.status !== "PAID" && invoice.status !== "CANCELLED" && (
-                        <Button variant="outline" onClick={() => runStatusChange("CANCELLED")} disabled={isBusy}>
+                        <Button variant="outline" onClick={handleCancel} disabled={isBusy}>
                             <XCircle className="mr-2 h-4 w-4" />
                             Cancel
-                        </Button>
-                    )}
-                    {invoice.status === "PAID" && (
-                        <Button variant="outline" onClick={() => runStatusChange("PENDING")} disabled={isBusy}>
-                            <RotateCcw className="mr-2 h-4 w-4" />
-                            Reopen
                         </Button>
                     )}
                     <Button variant="destructive" onClick={handleDelete} disabled={isBusy}>

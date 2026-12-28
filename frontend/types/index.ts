@@ -1092,9 +1092,6 @@ export interface CreateInvoiceData {
     amount: number;
     vatAmount?: number;
     totalAmount: number;
-    paidAmount?: number;
-    balanceAmount: number;
-    status?: string;
     
     // Invoice items
     invoiceItems?: InvoiceLineItem[];

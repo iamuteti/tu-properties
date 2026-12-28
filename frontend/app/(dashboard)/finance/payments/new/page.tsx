@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -133,6 +133,16 @@ export default function NewPaymentPage() {
       }
     }
   };
+
+  // "Record Payment" on an invoice arrives here with that invoice preselected.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("invoiceId");
+    if (requested && allInvoices.some(inv => inv.id === requested)) {
+      handleInvoiceChange({ target: { value: requested } });
+    }
+    // Runs when the invoice list arrives, not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allInvoices.length]);
 
   // Show additional fields based on payment method
   const paymentMethod = watch("paymentMethod");

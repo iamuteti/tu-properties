@@ -616,7 +616,6 @@ export class SalesService {
         currency: sale.currency,
         amount,
         totalAmount: amount,
-        balanceAmount: amount,
         memo: memo ?? `Sale ${sale.code} — ${label}`,
         landlordId: sale.property.landlordId ?? undefined,
         invoiceItems: [

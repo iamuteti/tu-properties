@@ -410,7 +410,6 @@ export class RecurringBillingService {
           .join(' '),
         amount: subtotal,
         totalAmount: subtotal,
-        balanceAmount: subtotal,
         memo: `${lease.unit?.property?.name ?? ''} ${lease.unit?.name ?? ''} — ${billingPeriod}`.trim(),
         billingPeriod,
         invoiceItems,

@@ -83,9 +83,6 @@ export class InvoicesService {
       amount: number;
       vatAmount?: number;
       totalAmount: number;
-      paidAmount?: number;
-      balanceAmount: number;
-      status?: string;
       /**
        * Recurring billing tags its invoices with the period they bill for. It is
        * set on insert, not afterwards, so the unique constraint on
@@ -124,8 +121,6 @@ export class InvoicesService {
       Amount: data.amount,
       'Tax amount': data.vatAmount,
       'Total amount': data.totalAmount,
-      'Paid amount': data.paidAmount,
-      Balance: data.balanceAmount,
     });
     for (const item of data.invoiceItems ?? []) {
       assertNotNegative({
@@ -151,9 +146,6 @@ export class InvoicesService {
       const totalAmount = priced
         ? priced.netAmount + priced.chargedTax
         : Number(data.totalAmount);
-      const balanceAmount = priced
-        ? Math.max(0, totalAmount - Number(data.paidAmount ?? 0))
-        : Number(data.balanceAmount);
 
       const invoiceData: Prisma.InvoiceCreateInput = {
         invoiceNumber:
@@ -174,9 +166,10 @@ export class InvoicesService {
         amount,
         vatAmount: chargedTax,
         totalAmount,
-        paidAmount: data.paidAmount || 0,
-        balanceAmount,
-        status: (data.status as never) || 'PENDING',
+        // A new invoice owes its whole total. Only settlement changes that.
+        paidAmount: 0,
+        balanceAmount: totalAmount,
+        status: 'PENDING',
         billingPeriod: data.billingPeriod,
         taxWithheldAmount: priced?.withheldTax ?? 0,
         taxJurisdiction: priced?.jurisdiction || undefined,
@@ -359,12 +352,7 @@ export class InvoicesService {
       paymentInfo?: string;
       termsConditions?: string;
       memo?: string;
-      amount?: number;
-      vatAmount?: number;
-      totalAmount?: number;
-      paidAmount?: number;
-      balanceAmount?: number;
-      status?: string;
+      status?: 'CANCELLED';
     },
     tenantId?: string,
   ) {
@@ -382,28 +370,10 @@ export class InvoicesService {
       landlord: [data.landlordId],
     });
 
-    assertNotNegative({
-      Amount: data.amount,
-      'Tax amount': data.vatAmount,
-      'Total amount': data.totalAmount,
-      'Paid amount': data.paidAmount,
-      Balance: data.balanceAmount,
-    });
-
     const previous = await this.prisma.invoice.findUnique({
       where: { id },
       select: { status: true },
     });
-    if (
-      previous?.status === 'CANCELLED' &&
-      data.status !== undefined &&
-      data.status !== 'CANCELLED'
-    ) {
-      // Its ledger entries are already reversed.
-      throw new BadRequestException(
-        'A cancelled invoice cannot be reopened. Raise a new one.',
-      );
-    }
     if (data.status === 'CANCELLED' && previous?.status !== 'CANCELLED') {
       await this.prisma.$transaction(async (tx) => {
         await this.assertNothingSettled(tx, id);
@@ -448,14 +418,7 @@ export class InvoicesService {
     if (data.termsConditions !== undefined)
       updateData.termsConditions = data.termsConditions;
     if (data.memo !== undefined) updateData.memo = data.memo;
-    if (data.amount !== undefined) updateData.amount = data.amount;
-    if (data.vatAmount !== undefined) updateData.vatAmount = data.vatAmount;
-    if (data.totalAmount !== undefined)
-      updateData.totalAmount = data.totalAmount;
-    if (data.paidAmount !== undefined) updateData.paidAmount = data.paidAmount;
-    if (data.balanceAmount !== undefined)
-      updateData.balanceAmount = data.balanceAmount;
-    if (data.status !== undefined) updateData.status = data.status as any;
+    if (data.status !== undefined) updateData.status = data.status;
 
     return this.prisma.invoice.update({
       where: { id },

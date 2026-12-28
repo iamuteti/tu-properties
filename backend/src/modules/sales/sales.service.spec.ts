@@ -351,7 +351,7 @@ describe('SalesService', () => {
         expect.objectContaining({
           transactionClass: 'SALE',
           amount: 2_500_000,
-          balanceAmount: 2_500_000,
+          totalAmount: 2_500_000,
         }),
         'org-1',
       );

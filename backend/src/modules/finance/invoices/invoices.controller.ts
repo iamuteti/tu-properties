@@ -11,6 +11,7 @@ import {
   Request,
 } from '@nestjs/common';
 import { InvoicesService } from './invoices.service';
+import { CreateInvoiceDto, UpdateInvoiceDto } from './dto/invoice.dto';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { getTenantId } from '@/common/utils';
 import { Roles } from '@/common/decorators/roles.decorator';
@@ -27,41 +28,7 @@ export class InvoicesController {
   @Post()
   @Permissions('invoices.create')
   create(
-    @Body()
-    createInvoiceDto: {
-      invoiceNumber?: string;
-      landlordId?: string;
-      agreementId?: string;
-      transactionClass: string;
-      acReceivable?: string;
-      billTo?: string;
-      issueDate: string;
-      dueDate: string;
-      currency?: string;
-      spotRate?: number;
-      lpoNumber?: string;
-      signOnEfims?: boolean;
-      paymentInfo?: string;
-      termsConditions?: string;
-      memo?: string;
-      amount: number;
-      vatAmount?: number;
-      totalAmount: number;
-      paidAmount?: number;
-      balanceAmount: number;
-      status?: string;
-      invoiceItems?: {
-        revenueExpenseItem?: string;
-        particular?: string;
-        incomeAccount?: string;
-        unitCost?: number;
-        qty?: number;
-        taxRate?: number;
-        taxAmount?: number;
-        lineTotal?: number;
-        className?: string;
-      }[];
-    },
+    @Body() createInvoiceDto: CreateInvoiceDto,
     @Request() req,
   ) {
     const tenantId = getTenantId(req);
@@ -103,29 +70,7 @@ export class InvoicesController {
   @Permissions('invoices.update')
   update(
     @Param('id') id: string,
-    @Body()
-    updateInvoiceDto: {
-      landlordId?: string;
-      agreementId?: string;
-      transactionClass?: string;
-      acReceivable?: string;
-      billTo?: string;
-      issueDate?: string;
-      dueDate?: string;
-      currency?: string;
-      spotRate?: number;
-      lpoNumber?: string;
-      signOnEfims?: boolean;
-      paymentInfo?: string;
-      termsConditions?: string;
-      memo?: string;
-      amount?: number;
-      vatAmount?: number;
-      totalAmount?: number;
-      paidAmount?: number;
-      balanceAmount?: number;
-      status?: string;
-    },
+    @Body() updateInvoiceDto: UpdateInvoiceDto,
     @Request() req,
   ) {
     const tenantId = getTenantId(req);

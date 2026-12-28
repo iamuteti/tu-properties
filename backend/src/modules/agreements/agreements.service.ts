@@ -305,8 +305,6 @@ export class AgreementsService {
           `${agreement.tenant.surname} ${agreement.tenant.otherNames ?? ''}`.trim(),
         amount,
         totalAmount: amount,
-        balanceAmount: amount,
-        status: 'PENDING',
         memo: `Security deposit for agreement ${agreement.code}`,
       },
       tenantId,

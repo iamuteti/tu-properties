@@ -1040,7 +1040,6 @@ export class UtilitiesService {
           amount: calculation.subtotal,
           vatAmount: calculation.vatAmount || undefined,
           totalAmount: calculation.total,
-          balanceAmount: calculation.total,
           invoiceItems: [
             {
               // The particular reads on the invoice a resident actually receives, so

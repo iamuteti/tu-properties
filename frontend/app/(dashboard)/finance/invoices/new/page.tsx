@@ -170,9 +170,6 @@ export default function NewInvoicePage() {
         amount: subTotal,
         vatAmount: taxes,
         totalAmount: total,
-        paidAmount: 0,
-        balanceAmount: total,
-        status: 'PENDING',
         
         // Invoice items
         invoiceItems: invoiceLines.filter(line => line.revenueExpenseItem || line.particular).map(item => ({
