@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { EmailVerificationService } from './email-verification.service';
 import { UsersService } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
 import { AuditService } from '../audit/audit.service';
@@ -28,6 +29,7 @@ export class AuthService {
     private jwtService: JwtService,
     private auditService: AuditService,
     private prisma: PrismaService,
+    private emailService: EmailVerificationService,
   ) {}
 
   async validateUser(email: string, pass: string): Promise<any> {
@@ -546,11 +548,9 @@ export class AuthService {
       resetPasswordExpires: expiresAt,
     } as any);
 
-    // In a real product this would email the token. For now we return it in
-    // the response so the flow can be exercised end-to-end in development.
-    if (process.env.NODE_ENV === 'development') {
-      this.logger.log('Password reset token issued for ' + user.email);
-    }
+    // Not awaited: waiting on SMTP would make a known address answer slower
+    // than an unknown one.
+    void this.emailService.sendPasswordReset(user.email, token);
     return {
       message: 'If that email exists, a reset link has been sent.',
       ...(process.env.NODE_ENV === 'development' && { resetToken: token }),
@@ -558,6 +558,12 @@ export class AuthService {
   }
 
   async resetPassword(token: string, newPassword: string) {
+    if (newPassword.length < 8) {
+      throw new BadRequestException(
+        'The new password must be at least 8 characters',
+      );
+    }
+
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const user = await this.usersService.findOneByResetToken(tokenHash);
     if (!user) {

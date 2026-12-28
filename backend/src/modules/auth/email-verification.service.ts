@@ -70,8 +70,36 @@ export class EmailVerificationService {
 
   private verifyLink(token: string): string {
     const base =
-      this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3007';
+      this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3002';
     return `${base.replace(/\/$/, '')}/auth/verify-email?token=${token}`;
+  }
+
+  /**
+   * Mail a password reset link. It goes out over the same system SMTP as
+   * verification: someone locked out cannot depend on an organization's channel.
+   * A failure is logged and swallowed, so the caller answers the same way for
+   * every address.
+   */
+  async sendPasswordReset(email: string, token: string): Promise<void> {
+    const base =
+      this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3002';
+    const url = `${base.replace(/\/$/, '')}/auth/reset-password?token=${token}`;
+    const intro = 'Someone asked to reset the password for this account.';
+    const outro =
+      'This link works once and expires in 30 minutes. If you did not ask for it, ignore this email: your password has not changed.';
+    try {
+      await this.transport().sendMail({
+        from: this.smtp().from,
+        to: email,
+        subject: 'Reset your password — TU Properties',
+        text: `${intro}\n\nChoose a new password:\n${url}\n\n${outro}\n\nTU Properties\n`,
+        html: `<p>${intro}</p><p><a href="${url}">Choose a new password</a></p><p>${outro}</p><p>TU Properties</p>`,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Password reset email to ${email} could not be sent: ${(err as Error).message}`,
+      );
+    }
   }
 
   /** Mint a raw token and its SHA-256 hash, plus an expiry. */

@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+import { EmailVerificationService } from './email-verification.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -46,6 +48,7 @@ describe('AuthService', () => {
   };
   let jwtService: { sign: jest.Mock; verify: jest.Mock };
   let auditService: { logAction: jest.Mock };
+  let emailService: { sendPasswordReset: jest.Mock };
 
   const mfaUser: any = {
     id: 'user-1',
@@ -86,6 +89,9 @@ describe('AuthService', () => {
       verify: jest.fn(),
     };
     auditService = { logAction: jest.fn().mockResolvedValue({}) };
+    emailService = {
+      sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    };
     prisma = {
       session: {
         create: jest.fn().mockResolvedValue({ id: 'sess-1' }),
@@ -98,6 +104,7 @@ describe('AuthService', () => {
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: EmailVerificationService, useValue: emailService },
         { provide: UsersService, useValue: usersService },
         { provide: JwtService, useValue: jwtService },
         { provide: AuditService, useValue: auditService },
@@ -175,15 +182,18 @@ describe('AuthService', () => {
       ['blank email', '   ', 'pw'],
       ['missing password', 'admin@rohi.co.ke', undefined],
       ['blank password', 'admin@rohi.co.ke', ''],
-    ])('treats a %s as a failed sign-in, not a server error', async (_label, email, pass) => {
-      const result = await service.validateUser(
-        email as unknown as string,
-        pass as unknown as string,
-      );
+    ])(
+      'treats a %s as a failed sign-in, not a server error',
+      async (_label, email, pass) => {
+        const result = await service.validateUser(
+          email as unknown as string,
+          pass as unknown as string,
+        );
 
-      expect(result).toBeNull();
-      expect(usersService.findOneByEmail).not.toHaveBeenCalled();
-    });
+        expect(result).toBeNull();
+        expect(usersService.findOneByEmail).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('login (MFA disabled)', () => {
@@ -272,7 +282,9 @@ describe('AuthService', () => {
       );
       // `login` returns a union (MFA challenge / bearer / cookie), so narrow
       // the bearer member rather than reading `accessToken` off the union.
-      expect((result as { accessToken?: string }).accessToken).toBe('signed-jwt');
+      expect((result as { accessToken?: string }).accessToken).toBe(
+        'signed-jwt',
+      );
 
       // The session row is still the one the token points at — revoking it
       // still kills the bearer token.
@@ -509,6 +521,39 @@ describe('AuthService', () => {
   });
 
   describe('password reset', () => {
+    it('forgotPassword mails the token whose hash it stored', async () => {
+      usersService.findOneByEmail.mockResolvedValue(plainUser);
+
+      await service.forgotPassword(plainUser.email);
+
+      const [to, token] = emailService.sendPasswordReset.mock.calls[0];
+      expect(to).toBe(plainUser.email);
+      expect(usersService.update).toHaveBeenCalledWith(
+        plainUser.id,
+        expect.objectContaining({
+          resetPasswordToken: createHash('sha256').update(token).digest('hex'),
+        }),
+      );
+    });
+
+    it('forgotPassword answers the same for an unknown address and mails nothing', async () => {
+      usersService.findOneByEmail.mockResolvedValue(null);
+
+      await expect(
+        service.forgotPassword('nobody@example.test'),
+      ).resolves.toEqual({
+        message: 'If that email exists, a reset link has been sent.',
+      });
+      expect(emailService.sendPasswordReset).not.toHaveBeenCalled();
+    });
+
+    it('resetPassword refuses a short password', async () => {
+      await expect(service.resetPassword('token', 'short')).rejects.toThrow(
+        /at least 8/,
+      );
+      expect(usersService.update).not.toHaveBeenCalled();
+    });
+
     it('resetPassword updates the hash and revokes every session for the account', async () => {
       usersService.findOneByResetToken.mockResolvedValue({
         ...mfaUser,
