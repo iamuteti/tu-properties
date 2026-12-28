@@ -17,16 +17,16 @@ Ensure you have your database running and the `.env` file configured (see `backe
 Run the following commands in the `backend` directory:
 
 ```bash
-# Apply any pending migrations
-npx prisma migrate dev
+# Drop, recreate, migrate and seed (super admin + demo organizations, users, business data)
+npm run db:reset:demo
 
-# Run the seed script (super admin + demo organizations, users, and business data)
-npx prisma db seed
+# Or seed an existing, migrated database
+npm run db:seed
 ```
 
-> `npm run db:seed:demo` runs the same demo-data script standalone
-> (`src/prisma/demo-data.ts`). `npx prisma db seed` is the documented
-> entry point and produces the state described in this file.
+> `npm run db:seed:demo` runs the demo-data script standalone
+> (`src/prisma/demo-data.ts`). `npm run db:seed` is the documented entry point
+> and produces the state described in this file.
 >
 > **The demo seed deletes every organization before it seeds.** If you want the
 > Jedan Apartments dataset as well, run it afterwards:
@@ -107,6 +107,11 @@ properties, tenants, leases, and invoices from scratch.
 | Role | Email | Password | Organization |
 | :--- | :--- | :--- | :--- |
 | **Admin** | `admin@rohi.co.ke` | `Password123!` | Rohi Estate Management |
+
+Both organizations also get role logins, `<name>@rohi.co.ke` and
+`<name>@westhill.co.ke`: `maintenance`, `technician`, `procurement` and
+`leasing`. Rohi also has `manager` (Property Manager) and `finance`
+(Accountant).
 
 **Purpose:** Rohi contains the **full demo dataset** (~120 landlords, ~100
 properties, ~2,400 units, ~1,800 tenants, plus rental agreements, invoices,
@@ -268,8 +273,7 @@ appear when their code is passed explicitly, e.g.
 
 ## 5. Testing Steps
 
-1. **Database Reset**: Run `npx prisma migrate dev` then `npx prisma db seed`
-   (or `npx prisma migrate reset` + `npx prisma db seed` to wipe and reseed).
+1. **Database Reset**: `npm run db:reset:demo`.
 2. **Test Data Isolation**:
    - Login as admin@rohi.co.ke → sees the full demo dataset.
    - Login as admin@westhill.co.ke → sees only Westhill's one property.
@@ -290,13 +294,13 @@ appear when their code is passed explicitly, e.g.
 
 ---
 
-## 6. Automated Tests & CI
+## 6. Automated Tests
 
 - **Backend unit tests** (no database needed — all Prisma collaborators are mocked):
   ```bash
   cd backend && npx jest --runInBand
   ```
-  **1468 tests across 74 suites** (`npx jest`, 2026-10-20) — the ones that matter:
+  **1552 tests across 83 suites** (`npx jest`, 2026-12-28) — the ones that matter:
   - `jurisdictions.spec.ts` — the market list and the profiles behind it agree
     exactly (a profile with no market is a country the seeder would skip; a
     market with no profile is a country the seeder would crash on), **Africa is
@@ -318,9 +322,9 @@ appear when their code is passed explicitly, e.g.
     caller's org, list filters by `organizationId`, read-by-id 404s cross-tenant,
     update/delete pre-verify ownership).
   - `common/utils.spec.ts` — `getTenantId` fail-closed, `requireRecord`, `assertTenantRecord`.
-- **CI** (`.github/workflows/ci.yml`, runs on push to `main` + PRs):
-  backend: `npm ci` → `prisma generate` → `tsc --noEmit` → `jest`;
-  frontend: `npm ci` → `tsc --noEmit` → `next build`.
+- **No CI.** Run these before deploying:
+  backend: `npm run typecheck` and `npx jest`;
+  frontend: `npx tsc --noEmit` and `npm run build`.
 
 ## 7. Auth Hardening Behaviors (2026-10-03)
 
@@ -334,7 +338,7 @@ appear when their code is passed explicitly, e.g.
   returns `{ mfaRequired, mfaToken }` with no session cookie; the login page
   then asks for the authenticator code (`POST /auth/mfa/verify`). Wrong code →
   401. The challenge token expires after 5 minutes.
-- **Rate limiting (per client IP):** login 10/5 min, register 5/hour,
+- **Rate limiting (per client IP):** login 10/5 min, trial signup 5/hour,
   forgot/reset password 5/15 min, MFA verify 10/5 min → then HTTP 429 with
   `retryAfter`. Note: in-memory, per-process — a multi-instance deploy needs a
   shared store behind the same guard.
@@ -342,9 +346,12 @@ appear when their code is passed explicitly, e.g.
   events are written to `AuditLog` with the actor's `organizationId`.
   `GET /audit` (ADMIN = own organization only, SUPER_ADMIN = all; cross-tenant
   reads 404).
+- **Password reset:** "Forgot your password?" emails a link over `SMTP_*`. To test
+  without a mail server, run `npm run smtp:sink`, or use the `resetToken` that the
+  `forgot-password` response carries when `NODE_ENV=development`.
 
 ## 8. Troubleshooting
 
 1. **Database Connection**: Verify `DATABASE_URL` in `backend/.env`.
-2. **Re-seed**: If data gets messy, run `npx prisma migrate reset` and then `npx prisma db seed`.
+2. **Re-seed**: If data gets messy, run `npm run db:reset:demo`.
 3. **Check Organization ID**: Users without an `organizationId` can only be Super Admins.

@@ -38,7 +38,7 @@ under the `tuhame.co.ke` domain (sub-domain per project).
   `main.ts`; never add a global `express.raw` parser (it leaves `req.body` a
   `Buffer` and breaks every `@Body()` DTO).
 - Email: **two independent paths.** System `SMTP_*` env vars send the
-  trial-signup verification link, before any organization has configured a
+  password-reset link and the trial-signup verification link, before any organization has configured a
   channel; per-organization SMTP/SMS credentials are configured **in the admin
   panel** and stored encrypted under `NOTIFICATION_CREDENTIALS_KEY`. Set
   `SMTP_*` and `FRONTEND_URL` at deploy time — the verification link is
@@ -73,7 +73,7 @@ sudo -u postgres psql
 
 ```sql
 CREATE USER tu_properties WITH PASSWORD 'STRONG_PASSWORD';
-CREATE DATABASE tu-properies OWNER tu_properties;
+CREATE DATABASE tu_properies OWNER tu_properties;
 \q
 ```
 
@@ -138,8 +138,12 @@ CORS_ORIGINS="https://properties.tuhame.co.ke"
 # log in again afterwards.
 AUTH_MODE="cookie"
 
+# Only when nginx runs on a different host from the API. The default trusts a
+# proxy on the same machine; rate limits key on the address this yields.
+# TRUST_PROXY=""
+
 # Database (created in step 2)
-DATABASE_URL="postgresql://tu_properties:STRONG_PASSWORD@127.0.0.1:5432/tu-properies?schema=public"
+DATABASE_URL="postgresql://tu_properties:STRONG_PASSWORD@127.0.0.1:5432/tu_properies?schema=public"
 
 # JWT — generate: openssl rand -base64 48
 # The API refuses to start if this is unset, or (in production) shorter than
@@ -155,9 +159,9 @@ JWT_SECRET="<strong-random-value>"
 # admin panel lets a key be re-entered.
 NOTIFICATION_CREDENTIALS_KEY="<64-hex-chars>"
 
-# Public site origin — used only to build the email-verification link a public
-# trial signup receives: ${FRONTEND_URL}/auth/verify-email?token=...
-# This does NOT drive CORS (that is CORS_ORIGINS). Default: http://localhost:3007.
+# Public site origin — used to build the links in the email-verification and
+# password-reset emails: ${FRONTEND_URL}/auth/verify-email?token=...
+# This does NOT drive CORS (that is CORS_ORIGINS). Default: http://localhost:3002.
 FRONTEND_URL="https://properties.tuhame.co.ke"
 
 # System SMTP — sends the trial-signup verification email before any
@@ -254,7 +258,8 @@ single source of truth. An exported `PORT` in the shell still overrides them.
 
 1. **Prisma client generation** — Prisma 7 dropped the automatic client
    generation: `@prisma/client` has no `postinstall` hook and
-   `prisma migrate deploy` no longer generates it either. `npm ci` deletes
+   `prisma migrate deploy` no longer generates it either (`backend/package.json`
+   adds its own hook, but do not rely on it). `npm ci` deletes
    `node_modules` (including the generated client) before reinstalling, so
    **`npm run db:generate` is mandatory after every install**, before
    `npm run build` and before `npm run db:migrate`. Skipping it fails the API
@@ -611,6 +616,31 @@ cd /var/www/tu-properties/frontend && git pull && npm ci && npm run build && pm2
 pm2 save
 ```
 
+### Build on your PC and upload (`deploy.ps1`)
+
+From the project root on a Windows PC, without building on the server:
+
+```powershell
+.\deploy.ps1 -Server developer@your-vps
+```
+
+- It builds both apps, uploads them over SSH, installs packages when a lockfile
+  changed, runs migrations and restarts PM2. `-BuildOnly` stops after packaging.
+- Both PM2 apps must already be registered (section 7); their folders are read
+  from PM2.
+- `frontend/.env.production` supplies the `NEXT_PUBLIC_*` values in the build.
+- It ships your working folder, including uncommitted changes.
+- It does not update the server's git checkout, `ecosystem.config.js` or `.env`,
+  and it leaves the checkout with local changes. Before running
+  `server_deploy_script.sh` again, set them aside there with
+  `git stash push -u`, or its `git pull` can fail.
+- When a release has unapplied migrations, the database is first saved to
+  `~/backups` on the server, and the deploy stops if that fails. Uploads are not
+  included.
+- Roll back (migrations are not undone): in `backend`,
+  `mv dist dist.bad && mv dist.previous dist`; in `frontend`,
+  `mv .next .next.bad && mv .next.previous .next`; then `pm2 restart` both apps.
+
 > **The backend install must use `--legacy-peer-deps`** (step 4.3). A plain
 > `npm ci` fails on the committed lockfile and — because npm validates the
 > lockfile before it wipes `node_modules` — leaves the *previous* `node_modules`
@@ -627,14 +657,14 @@ pm2 save
 > `pm2 restart` keeps that stored env.
 
 - **Always back up before migrating**:
-  `pg_dump -U tu_properties tu-properies > backup_$(date +%F).sql`
+  `pg_dump -U tu_properties tu_properies > backup_$(date +%F).sql`
   (plus `tar -czf uploads_$(date +%F).tar.gz /var/lib/tu-properties/uploads`)
 - `npm ci` deletes `node_modules` — including the generated Prisma client — so
   `npm run db:generate` is mandatory on every deploy.
 - `NEXT_PUBLIC_*` frontend env changes require a **rebuild**, not just a restart.
 - Migrations are immutable — never edit a committed one, add a new one.
-- CI runs on push to `main` (`.github/workflows/ci.yml`: typecheck, unit tests,
-  production build); deploys remain manual.
+- There is no CI and deploys are manual. Run the typecheck, tests and builds
+  yourself before deploying ([Testing](Testing.md), section 6).
 - Never run `db:seed:demo` against production (public `Password123!` passwords).
 
 ## 10. Storage & Uploads Ops
@@ -655,7 +685,7 @@ auth guard — the directory is never exposed as a static path.
 
 ```bash
 # Database + uploads, e.g. nightly via cron (adjust offsite target):
-pg_dump -U tu_properties tu-properies > /backup/tu-properties_$(date +%F).sql
+pg_dump -U tu_properties tu_properies > /backup/tu-properties_$(date +%F).sql
 tar -czf /backup/tu-properties-uploads_$(date +%F).tar.gz /var/lib/tu-properties/uploads
 ```
 
@@ -703,7 +733,8 @@ The seeders are development tools. On production, use them deliberately:
 
 | Command | What it does | Safe on production? |
 |---------|--------------|---------------------|
-| `npm run db:seed` | Super Admin + 13 roles + demo organizations (Rohi, Westhill) | Yes, on a **fresh** database — then change the admin password |
+| `npm run db:seed` | Super Admin + 13 roles + demo organizations (Rohi, Westhill) | No — public passwords; refuses when `NODE_ENV=production` |
+| `npm run db:create-admin` | Creates or resets the platform administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Yes |
 | `npm run db:seed:roles` | Roles + permission matrix only | Yes — the right choice for an empty production database |
 | `npm run db:seed:demo` | **Deletes every organization** and re-seeds the demo markets (`KE,US` by default) with `Password123!` | No |
 | `npm run db:seed:jedan` | The Jedan Apartments dataset (1 estate, 44 units, 53 tenants) | Only as a demo dataset — run it *after* `db:seed:demo`, because the demo seed wipes organizations |
@@ -850,13 +881,14 @@ Frontend needs nothing.
 | Item | Status | Action |
 |------|--------|--------|
 | Fresh VPS | Nothing installed | Full toolchain install (step 1) |
-| PostgreSQL | Not created | Create user + DB, `db:migrate`, `db:seed` (step 2) |
+| PostgreSQL | Not created | Create user + DB, `db:migrate`, `db:seed:roles`, `db:create-admin` (step 2) |
 | Production secrets | No `.env` files yet | Write backend + frontend env (step 3); `JWT_SECRET` via `openssl rand -base64 48`, `NOTIFICATION_CREDENTIALS_KEY` via the node one-liner |
 | Prisma client | Not generated | `npm run db:generate` after every `npm ci` (step 4.1) |
 | CORS | Fails closed | `CORS_ORIGINS="https://properties.tuhame.co.ke"` (step 3) |
 | ecosystem.config.js | Relative `cwd` paths | Always `pm2 start ecosystem.config.js` from the repo root (step 4.3) |
 | `STORAGE_DIR` | Relative default (`./uploads`) | Absolute path + chown (steps 3, 4.4) |
-| Super Admin password | Public default (`Password123!`) | Change on first login (steps 2, 7.11) |
+| Platform administrator | None until created | `npm run db:create-admin` with a password of 12+ characters (step 2) |
+| Password reset | Needs system email | Set `SMTP_*` and `FRONTEND_URL`, or reset links are never delivered |
 | Email / SMS | System SMTP + per-org credentials not configured | Set `SMTP_*` + `FRONTEND_URL` for trial-signup verification; configure per-org SMTP + SMS in the admin panel (steps 3, 7.12) |
 | Stripe billing | Keys not set | Set `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET`; create Products/Prices and register the webhook (step 13) |
 | M-Pesa | Pay numbers recorded per property, no gateway integrated | Set the per-property pay number; enable M-Pesa inside Stripe Checkout; live STK push would need a gateway integration |

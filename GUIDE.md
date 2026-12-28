@@ -87,7 +87,12 @@ Shared database, shared schema.
 - MFA (TOTP) is a two-step login: `{ mfaRequired, mfaToken }` until `/auth/mfa/verify`.
 - Platform impersonation mints a 15-minute bearer token for the target user, requires a reason, refuses
   suspended organizations, wins over the session token, and is audited start/end.
-- Login rate limiting returns 429; audit rows carry IP and user agent.
+- There is no open registration route. Accounts come from the trial signup or an organization admin.
+- Roles and organization are read from the database on every request, so removing access takes effect at once.
+- `passwordHash`, `mfaSecret` and token columns are omitted from every query unless a query opts in.
+- Password reset emails a single-use link over system SMTP, valid for 30 minutes, and ends every session.
+- Login rate limiting returns 429; audit rows carry IP and user agent. Behind a proxy on another host, set
+  `TRUST_PROXY`.
 
 ---
 
@@ -123,7 +128,8 @@ Rules that every new table and service follows:
    assume they work; wire them or leave them.
 
 Database workflow: `npx prisma db push --accept-data-loss` for local iteration, `npm run db:generate` after any
-install, seeds in `docs/Testing.md`. Hand-maintained indexes are documented in `AGENTS.md`.
+install, seeds in `docs/Testing.md`. Production applies the migration history (`prisma migrate deploy`), so every
+schema change also needs a migration. Hand-maintained indexes are documented in `AGENTS.md`.
 
 ---
 
@@ -147,7 +153,7 @@ Status lines are last verified dates; refresh them (and `ROADMAP.md`) when you t
 - **Tables:** `Organization`, `Branch`, `User`, `Role`, `RoleAssignment` (`user_roles`), `AuditLog`, `Document`,
   `Session`.
 - **Invariants:** structured `Role.permissions` overrides the legacy `UserRole` enum (fallback only) and is
-  enforced by `PermissionsGuard` + `@Permissions()`; twelve system roles are seeded with `organizationId = null`;
+  enforced by `PermissionsGuard` + `@Permissions()`; thirteen system roles are seeded with `organizationId = null`;
   document versions are `max + 1` per entity/file; `AuditLog.userId` and `Document.uploadedById` are `SetNull`
   so deleting a user keeps history.
 - **Open:** e-signature is deferred to a third-party embed; an `organizationId NOT NULL` migration on
@@ -181,7 +187,7 @@ Status lines are last verified dates; refresh them (and `ROADMAP.md`) when you t
 #### Module 5 — Lease & tenancy — ✅ complete 2026-10-03
 - **Tables:** `Tenant`, `RentalAgreement`, `MoveOutRequest`, `MoveOutDeduction`, `InspectionReport`,
   `InspectionItem`, `LeaseTemplate`, `TenantRequest`, `PropertyUnitType`, `PropertyDepositRule`.
-- **Invariants:** `lease-lifecycle.ts` — activate needs a started lease and a free unit; renew opens 60 days
+- **Invariants:** `agreements/agreement-lifecycle.ts` — activate needs a started lease and a free unit; renew opens 60 days
   before end and creates a successor agreement linked both ways (an open-ended lease is extended, not renewed);
   terminations record a reason and vacate the unit; every action syncs occupancy. Deposit settlement is derived
   (`deposit − itemised deductions − unpaid rent`, floored at zero, remainder carried as debt); refund needs a
@@ -212,7 +218,12 @@ Status lines are last verified dates; refresh them (and `ROADMAP.md`) when you t
   billing runs daily at 02:05 against each lease's own payment day; `billingPeriod` is set at insert and the
   unique constraint is the exactly-once guard. Payables mirror receivables: bill columns are derived, overpayment
   becomes supplier credit, a paid bill cannot be voided.
-- **Open:** standalone credit-note issuance; bank reconciliation; period close; statutory e-invoicing adapter;
+- **Settlement is derived:** nobody sets an invoice's paid amount, balance or paid status. A person can only cancel it;
+  the amounts of an issued invoice are not editable.
+- **Money guards:** balances are read under row locks (`finance/money-guards.ts`); a payment is undone only through
+  `finance/payment-reversal.ts`; an invoice with live payments or credits cannot be deleted or cancelled; rent
+  escalation compounds from the lease start (`recurring/rent-schedule.ts`).
+- **Open:** bank reconciliation; period close; statutory e-invoicing adapter;
   `acReceivable`/`incomeAccount`/`spotRate` still unwired; budgets and fixed assets absent.
 
 #### Module 8 — Payments — ⚠️ 50% (money handling built; rent gateways absent)
@@ -323,7 +334,8 @@ Status lines are last verified dates; refresh them (and `ROADMAP.md`) when you t
   request (absolute); administrator overrides are recorded as overrides; instances keep a frozen step copy and a
   nullable definition id so policy edits cannot rewrite in-flight approvals; escalation reassigns rather than
   copies; the completion handler runs inside the deciding transaction.
-- **Open:** only refunds route through the engine; refund requests are finance-only; escalation failures are
+- **Open:** only refunds, leave, work orders and purchase requests route through the engine; refund requests are
+  finance-only; escalation failures are
   logged only; inbox filters in JS after loading ≤200 steps.
 
 #### Module 19 — SaaS administration — ⚠️ platform surface complete, billing tables deferred
@@ -347,7 +359,7 @@ breaks posting. Withheld tax, refunds (`Dr 4290`), deposits (`Dr 1300 / Cr 2400`
 
 ### State machines
 Pure, unit-tested modules own each lifecycle:
-`units/occupancy.ts`, `leases/lease-lifecycle.ts`, `crm/leads/lead-pipeline.ts`, `sales/sale-stage.ts`,
+`units/occupancy.ts`, `agreements/agreement-lifecycle.ts`, `crm/leads/lead-pipeline.ts`, `sales/sale-stage.ts`,
 `landlords/payouts/payout-status.ts`, `maintenance/work-order-lifecycle.ts`,
 `procurement/procurement-lifecycle.ts`, `procurement/procurement-comparison.ts`,
 `inventory/stock-ledger.ts`, `hr/payroll-calc.ts`, `facilities/booking-slots.ts`,
@@ -378,7 +390,7 @@ idempotent enough to retry after a partial failure.
 ### RBAC
 `permission-keys.spec.ts` fails the build if a controller asks for a permission module the matrix does not
 declare. Adding a permission means: add the module to `PERMISSION_MODULES`, grant it to the roles that should
-hold it in `backend/src/prisma/roles-seed.ts`, then run `npm run db:seed:roles` — the matrix lives in the
+hold it in `backend/src/prisma/role-permissions.ts`, then run `npm run db:seed:roles` — the matrix lives in the
 database, so the code change alone is not live.
 
 ---
@@ -445,7 +457,8 @@ Binding for every page, new or touched. A module's UI is **not** done with list 
 ## 10. Engineering conventions
 
 - DTOs use `class-validator`, with `ValidationPipe({ whitelist: true, transform: true })` globally. Never
-  accept a raw `Prisma.*CreateInput` from a request body.
+  accept a raw `Prisma.*CreateInput` from a request body. Only DTO classes are stripped of unknown fields, and a
+  foreign id from a body is checked with `assertOwnReferences` (`common/tenant-references.ts`).
 - **Never** type an injected dependency as `import type { X }` and never give one a default value: both erase
   `design:paramtypes` and break Nest boot with an unresolvable dependency. Use an injection token for a test
   seam and `forwardRef` for genuine cycles.

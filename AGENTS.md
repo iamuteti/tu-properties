@@ -21,7 +21,7 @@ npm run dev
 ### Watch mode and compiler memory
 - `start`, `start:dev` and `build` invoke the Nest CLI through
   `node --max-old-space-size=6144` (4096 for build) instead of the bare `nest` binary. The default V8 heap is
-  ~2 GB, and this project needs more: the Prisma 7 client's generated `index.d.ts` is ~16 MB for 112 models.
+  ~2 GB, and this project needs more: the Prisma 7 client's generated `index.d.ts` is ~16 MB for 107 models.
 - `tsconfig.json` no longer emits declarations (`"declaration": false`). With declarations on, every watch
   rebuild retained a full symbol graph for `.d.ts` emit and the compiler died with
   `FATAL ERROR: Ineffective mark-compacts near heap limit` after ~20 minutes of file changes. Nothing in the
@@ -114,7 +114,7 @@ npm run dev
   re-seeds and fails on NULL-org suppliers/accounts or a supplier sequence that does not restart at
   `SUP-0001`.
 - Seed the role matrix only → `npm run db:seed:roles`. **A permission change is not live until this runs** — the
-  matrix lives in `backend/src/prisma/roles-seed.ts` and the twelve system roles are rows in the `roles` table.
+  matrix lives in `backend/src/prisma/role-permissions.ts` and the thirteen system roles are rows in the `roles` table.
   `backend/src/security/permission-keys.spec.ts` fails the build if a controller asks for a permission module the
   matrix does not declare, so add the module to `PERMISSION_MODULES` and to the roles that should hold it, then
   run this.

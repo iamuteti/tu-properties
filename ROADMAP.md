@@ -43,7 +43,8 @@
   call the endpoints with `curl` as the role the UI would use, against a second organization. The bugs this
   rule has caught (a trend that ignored its parameter, an ROI report reading zero, a 403 on the one screen
   that used it) were all in call sites, not in the pure functions the tests covered.
-- **Rebuild the client after installs:** `npm run db:generate` in `backend/` (Prisma 7 has no postinstall).
+- **Rebuild the client after installs:** `npm run db:generate` in `backend/`. Prisma 7 does not generate on
+  install; the `postinstall` hook covers most cases, not all.
 - **Do not introduce a second concept for an existing noun.** One supplier, one document store, one ledger
   write path, one settlement recomputation.
 
@@ -78,7 +79,8 @@ are invisible to Prisma and generated migrations try to drop them.
 
 ## 2. Status snapshot
 
-Last module audit: **2026-10-07**, with the rows below refreshed where later work landed. Percentages are of
+Last module audit: **2026-10-07**, with the rows below refreshed where later work landed. Baseline on
+**2026-12-28**: backend typecheck clean, 1552 tests in 83 suites passing. Percentages are of
 each module's documented scope. "Refresh on touch" — update the row when you finish work in that module.
 
 | # | Area | State | What is still missing |
@@ -101,7 +103,7 @@ each module's documented scope. "Refresh on touch" — update the row when you f
 | 15 | Documents & legal | ✅ 100% | e-signature; counterparty access (portal) |
 | 16 | Reports & analytics | ✅ 90% | export coverage for remaining lists (finance, tenants, HR, inventory, procurement, work orders, facilities, utilities, contracts) |
 | 17 | Notifications | 🟡 90% | SMS never sent (no credentials); WhatsApp/push providers; owner opt-out |
-| 18 | Workflow engine | 🟡 85% | only refunds route through it; refund requests finance-only; escalation failure alerting |
+| 18 | Workflow engine | 🟡 85% | only refunds, leave, work orders and purchase requests route through it; refund requests finance-only; escalation failure alerting |
 | 19 | SaaS administration | 🟡 85% | `SubscriptionPlan`/`PlatformInvoice` billing tables; knowledge base/live chat; API metering |
 
 **Commercial surface (landing, pricing, checkout) — refreshed 2026-11-15:** ✅ five-block landing page,
@@ -145,13 +147,14 @@ Legend: `[x]` verified done · `[ ]` open · `[~]` partly done (sub-tasks carry 
 - [x] Transactional receipts and rent receipts (no console-only submits)
 - [x] MFA (TOTP), session revocation on every request, login rate limiting
 - [x] `AuditLog.organizationId` and tenant-scoped audit reads
-- [x] CI pipeline and baseline test suite
-- [x] Structured RBAC (`Role.permissions`) with twelve seeded roles and `PermissionsGuard`
+- [x] Baseline test suite (the CI pipeline was removed 2026-12-28; no GitHub deploys)
+- [x] Structured RBAC (`Role.permissions`) with thirteen seeded roles and `PermissionsGuard`
 - [x] `requireRecord()` 404 semantics across every tenant service
 - [x] CORS callback form (sync allowlist hangs requests)
 - [ ] Encrypt MFA secrets at rest
 - [ ] Shared rate-limit store so limits survive multiple instances
 - [ ] `AuditLog.organizationId` NOT NULL migration
+- [x] Password reset by email, with forgot-password and reset-password pages
 
 ### Phase 1 — Core revenue workflow (nearly complete)
 - [x] Property/unit/tenant onboarding with CSV import, dry-run reports and import templates
@@ -168,6 +171,7 @@ Legend: `[x]` verified done · `[ ]` open · `[~]` partly done (sub-tasks carry 
 - [x] Stripe **subscription** checkout + webhook (plan upgrades)
 - [ ] Rent-collection gateways: M-Pesa STK/C2B, provider callbacks, settlement reconciliation
 - [ ] Receipt PDFs and FX handling
+- [x] Invoice paid status, paid amount and balance cannot be set by hand (DTO classes; only cancel is manual)
 - [ ] Standalone credit-note issuance (apart from refunds)
 - [ ] Statutory e-invoicing adapter per jurisdiction (needs credentials; not obtainable from the repo)
 - [ ] Payment-plan execution (currently `RECORDED_ONLY` on tenant requests)
@@ -252,6 +256,7 @@ Legend: `[x]` verified done · `[ ]` open · `[~]` partly done (sub-tasks carry 
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-28 | **No CI and no GitHub deploys.** Releases go out with `deploy.ps1` or the server script. | Owner's call. |
 | 2026-11-15 | **Two currencies is a pricing claim, not a country limit.** `PRICED_CURRENCIES` (KES, USD) governs trial signup and the public price list only; onboarding accepts any ISO-4217. | The earlier `SUPPORTED_MARKETS` restriction blocked an operator from onboarding a ZA/GB organization for no reason: `Subscription` carries no amount/currency, so the restriction protected nothing but the self-serve price lookup. |
 | 2026-11-15 | **Doc set reduced to five files**: `AGENTS.md`, `GUIDE.md`, `ROADMAP.md`, `docs/DEPLOYMENT.md`, `docs/Testing.md`. Module specs, master architecture, schema target and payment-integration docs were consolidated and deleted. | Twenty-five docs with overlapping status claims caused repeated contradictions (two module rows were wrong on the day they were written). Progress belongs in one place; this file. |
 | 2026-11-15 | **The tax demo shows modelled jurisdictions, not supported markets.** ZA removed from the showcase because its 15% had no seeded rule; GB/DE stay because they do. | A demo may show capability; it must not imply a price list. |
@@ -262,6 +267,19 @@ Legend: `[x]` verified done · `[ ]` open · `[~]` partly done (sub-tasks carry 
 
 ## 7. Changelog
 
+- **2026-12-28 — password reset works.** The link is emailed over system SMTP; new pages `/auth/forgot-password`
+  and `/auth/reset-password`; minimum 8 characters. Checked in a browser with a local mail server.
+- **2026-12-28 — invoices can no longer be marked paid by hand.** The "Mark as Paid" and "Reopen" buttons are
+  replaced by "Record Payment". Checked against the running API on a throwaway database. Invoices marked paid
+  this way earlier keep that status; cancel them and raise new ones.
+- **2026-12-28 — `deploy.ps1` added** (build on the PC, upload, back up before migrating, restart); CI workflow
+  removed; docs checked against the code. A real deploy with the new script has not been run.
+- **2026-12-26 — security hardening and money integrity guards.** Open registration removed; sensitive columns
+  omitted globally; DTOs and tenant reference checks; roles read per request; row locks, payment reversal and
+  rent escalation fixes; `db:create-admin`; demo seed guard. `billing.run` granted to Company Admin and
+  Accountant (run `npm run db:seed:roles` on deploy).
+- **2026-11-16 — demo reset reproducible on a fresh database** (migration history fixed); landing page prices
+  only self-serve tiers, Enterprise is a contact card.
 - **2026-11-15 — watch-mode compiler OOM fixed.** `nest start --watch` died at ~2 GB after ~18 minutes of file
   changes. Root cause was the TypeScript program, not the server: `declaration: true` forced a full symbol graph
   per rebuild over the Prisma 7 client's 16 MB `index.d.ts`, under Node's default 2 GB old-space limit.
