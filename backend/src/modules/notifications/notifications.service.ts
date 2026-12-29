@@ -6,6 +6,7 @@ import {
   NotificationType,
   Prisma,
 } from '@prisma/client';
+import { isDemoOrganization } from '../../common/demo-organization';
 import { PrismaService } from '@/prisma/prisma.service';
 import { requireRecord } from '@/common/utils';
 import { NotificationConfigService } from './notification-config.service';
@@ -212,6 +213,9 @@ export class NotificationsService {
     const results: DeliveryResult[] = [];
 
     const contact = await this.contactFor(recipient);
+    const demo =
+      channels.some((c) => c !== NotificationChannel.IN_APP) &&
+      (await isDemoOrganization(this.prisma, request.organizationId));
 
     for (const channel of channels) {
       // A critical alert ignores opt-outs: being overcharged, or a lease ending,
@@ -235,6 +239,12 @@ export class NotificationsService {
           channel,
           status: NotificationStatus.SUPPRESSED,
           reason: `No provider registered for ${channel}`,
+        };
+      } else if (demo && channel !== NotificationChannel.IN_APP) {
+        outcome = {
+          channel,
+          status: NotificationStatus.SUPPRESSED,
+          reason: 'Demo organization: nothing is sent outside the app',
         };
       } else if (!provider.isConfigured()) {
         outcome = {

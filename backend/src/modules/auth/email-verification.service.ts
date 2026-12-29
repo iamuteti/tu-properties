@@ -4,6 +4,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import { isDemoOrganization } from '../../common/demo-organization';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -81,6 +82,12 @@ export class EmailVerificationService {
    * every address.
    */
   async sendPasswordReset(email: string, token: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { organizationId: true },
+    });
+    if (await isDemoOrganization(this.prisma, user?.organizationId)) return;
+
     const base =
       this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3002';
     const url = `${base.replace(/\/$/, '')}/auth/reset-password?token=${token}`;

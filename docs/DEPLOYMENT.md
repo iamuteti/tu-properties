@@ -707,11 +707,9 @@ sudo certbot certificates
   upload leaves no orphan row either. The failure mode to look for is the
   bucket, not the absence of local files: upload one document, then confirm the
   object exists in the bucket.
-- **The demo seed deletes every organization and wipes `<backend>/uploads`**
-  (the hardcoded default root) before writing its contract scans. A custom
-  `STORAGE_DIR` is not cleaned — its files stay on disk while their Document
-  rows are gone. Do not run `db:seed:demo` on a database whose uploaded
-  documents matter.
+- **The demo reset removes the demo organizations' folders** under
+  `<backend>/uploads`. A custom `STORAGE_DIR` is not cleaned: their files stay
+  on disk while their Document rows are gone.
 - **Losing `NOTIFICATION_CREDENTIALS_KEY` makes stored SMS credentials
   unrecoverable** — that is the point of encrypting them, and why the admin
   panel lets a key be re-entered. Back the key up with the database.
@@ -736,8 +734,9 @@ The seeders are development tools. On production, use them deliberately:
 | `npm run db:seed` | Super Admin + 13 roles + demo organizations (Rohi, Westhill) | No — public passwords; refuses when `NODE_ENV=production` |
 | `npm run db:create-admin` | Creates or resets the platform administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Yes |
 | `npm run db:seed:roles` | Roles + permission matrix only | Yes — the right choice for an empty production database |
-| `npm run db:seed:demo` | **Deletes every organization** and re-seeds the demo markets (`KE,US` by default) with `Password123!` | No |
-| `npm run db:seed:jedan` | The Jedan Apartments dataset (1 estate, 44 units, 53 tenants) | Only as a demo dataset — run it *after* `db:seed:demo`, because the demo seed wipes organizations |
+| `npm run db:seed:demo` | Rebuilds the demo organizations (`KE,US` by default). Refused when `NODE_ENV=production` | No |
+| `npm run db:demo-reset` | Rebuilds the public demos (Kenya and every market on `/demo`), leaving real organizations alone. See "Public demos" | Yes |
+| `npm run db:seed:jedan` | The Jedan Apartments dataset (1 estate, 44 units, 53 tenants) | Only as a demo dataset |
 | `npm run db:backfill:unit-types` | Gives existing units a unit type and a deposit rule | Yes — safe to run twice, leaves units that already have a type alone |
 
 The demo markets are chosen with `DEMO_COUNTRY` / `DEMO_COUNTRIES` (ISO-3166-1
@@ -751,6 +750,29 @@ stopped seed. Full account list: `Testing.md`.
 
 > Never point the demo seed at a production database: every seeded account
 > shares the password `Password123!`.
+
+### Public demos
+
+The live site offers two demos on `/demo`: the full Kenyan one, and one in a
+market the visitor picks. Their organizations have `isDemo = true`, live in the
+same database as real customers, and are rebuilt every day.
+
+- `scripts/demo-reset.config.js` is the PM2 job. `deploy-remote.sh` starts it,
+  so every deploy also rebuilds the demos; after that it runs at 01:00 UTC.
+- The reset (`src/prisma/demo-wipe.ts`) deletes only rows of `isDemo`
+  organizations. **Never set `isDemo` on a customer.**
+- Demo organizations send no email, SMS or password reset.
+- A full rebuild takes about five minutes and 400 MB of memory on a developer
+  PC. The demos are incomplete while it runs.
+- A new market needs an entry in `DEMO_SITE_MARKETS` (`demo-data.ts`),
+  `demo-markets.ts` and the list in `DemoAccountsSection.tsx`.
+
+Demo organizations seeded before the flag existed must be marked once, or the
+reset fails on their names:
+
+```sql
+UPDATE organizations SET "isDemo" = true WHERE name IN ('...');
+```
 
 ## 12. Frontend on Vercel (cross-site deployment)
 

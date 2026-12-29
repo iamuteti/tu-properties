@@ -90,6 +90,8 @@ import {
   UNIT_TYPES,
 } from '@/common/contants';
 import { seedRoles } from './role-permissions';
+import { DEMO_MARKET_DATA } from './demo-markets';
+import { wipeDemoOrganizations } from './demo-wipe';
 import { AccountingService } from '../modules/finance/accounting/accounting.service';
 import { ACCOUNT_CODES } from '../modules/finance/accounting/chart-of-accounts';
 import type { PrismaService } from './prisma.service';
@@ -116,7 +118,6 @@ import {
   getActiveProfile,
   getProfile,
   PROFILES,
-  orgEmailDomain,
   rentInRange,
   randomFrom,
   randomPhone as profileRandomPhone,
@@ -645,7 +646,7 @@ async function generateOwnerData(
 
       if (netCents <= 0 && index === 0) continue; // nothing worth issuing
 
-      const statementNumber = `OST-${periodEnd.getFullYear()}${String(periodEnd.getMonth() + 1).padStart(2, '0')}-${String(statementCount + 1).padStart(4, '0')}`;
+      const statementNumber = `DEMO-OST-${periodEnd.getFullYear()}${String(periodEnd.getMonth() + 1).padStart(2, '0')}-${String(statementCount + 1).padStart(4, '0')}`;
 
       const statement = await prisma.ownerStatement.create({
         data: {
@@ -833,7 +834,7 @@ async function generateSalesData(
 
     const sale = await prisma.saleTransaction.create({
       data: {
-        code: `SALE-2026-${String(sequence).padStart(4, '0')}`,
+        code: `DEMO-SALE-${String(sequence).padStart(4, '0')}`,
         organizationId,
         propertyId: property.id,
         propertyTitle: property.name,
@@ -925,7 +926,7 @@ async function generateSalesData(
 
         const invoice = await prisma.invoice.create({
           data: {
-            invoiceNumber: `INV-SALE-${String(sequence).padStart(4, '0')}-${row.sequence}`,
+            invoiceNumber: `DEMO-INV-SALE-${String(sequence).padStart(4, '0')}-${row.sequence}`,
             transactionClass: 'SALE',
             currency: activeProfile.currency,
             billTo: 'Samuel Gitonga Mburu',
@@ -1358,23 +1359,21 @@ async function generateWorkflowData(
   const existingDefault = await prisma.workflowDefinition.findFirst({
     where: { organizationId: null, entityType: 'REFUND' },
   });
-  const defaultDefinition = existingDefault
-    ? await prisma.workflowDefinition.update({
-        where: { id: existingDefault.id },
-        data: { steps: defaultSteps, isActive: true },
-      })
-    : await prisma.workflowDefinition.create({
-        data: {
-          organizationId: null,
-          entityType: 'REFUND',
-          name: 'Refund approval (default)',
-          description:
-            'Finance reviews every refund; anything above 50,000 also needs the director. Offered to every organization, who may copy and change it.',
-          steps: defaultSteps,
-          isActive: true,
-          priority: 0,
-        },
-      });
+  // Shared with real organizations, so an existing one is left as it is.
+  const defaultDefinition =
+    existingDefault ??
+    (await prisma.workflowDefinition.create({
+      data: {
+        organizationId: null,
+        entityType: 'REFUND',
+        name: 'Refund approval (default)',
+        description:
+          'Finance reviews every refund; anything above 50,000 also needs the director. Offered to every organization, who may copy and change it.',
+        steps: defaultSteps,
+        isActive: true,
+        priority: 0,
+      },
+    }));
 
   // ── Rohi's own policy: shadows the default, and escalates ──────────────
   const ownSteps = [
@@ -3369,6 +3368,16 @@ function resolveMarketCodes(
   return codes.filter((code) => code !== primary);
 }
 
+/** The markets a visitor to the live site can choose from. */
+export const DEMO_SITE_MARKETS = ['US', 'GB', 'ZA', 'AE', 'IN'];
+
+/** A market demo's login. `example.com` can never belong to a real person. */
+export const demoAdminEmail = (code: string): string =>
+  `admin@${code.toLowerCase()}.example.com`;
+
+export const demoTenantEmail = (code: string): string =>
+  `tenant@${code.toLowerCase()}.example.com`;
+
 export async function seedDemoData(options: SeedDemoDataOptions = {}) {
   const country = (
     options.country ??
@@ -3464,143 +3473,16 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
   const passwordHash = await bcrypt.hash('Password123!', 10);
 
   try {
-    // Clean the database (in correct order to handle foreign keys)
-    // Preserve super admin user
-    console.log('Cleaning database...');
-    await prisma.workflowEvent.deleteMany();
-    await prisma.workflowStep.deleteMany();
-    await prisma.workflowInstance.deleteMany();
-    await prisma.workflowDelegation.deleteMany();
-    // Platform defaults (organizationId = null) survive, exactly like system roles.
-    await prisma.workflowDefinition.deleteMany({
-      where: { organizationId: { not: null } },
-    });
-    await prisma.payment.deleteMany();
-    await prisma.receiptLine.deleteMany();
-    await prisma.receipt.deleteMany();
-    await prisma.invoiceItem.deleteMany();
-    // Sales own instalments and commissions, and reference properties/users,
-    // so they are cleared before the tables they point at.
-    await prisma.commission.deleteMany();
-    await prisma.saleInstallment.deleteMany();
-    await prisma.saleTransaction.deleteMany();
-    await prisma.invoice.deleteMany();
-    // Module 15: contracts `CASCADE` from every entity they can point at, so clearing
-    // the leases, sales, suppliers and landlords below takes their contracts with
-    // them. There is no explicit `deleteMany` here on purpose - adding one would be a
-    // second, redundant path to the same outcome, and the cascade is the guarantee that
-    // a new entity type cannot be added to the contract without being cleaned up.
-    await prisma.agreement.deleteMany();
-    await prisma.tenantEmergencyContact.deleteMany();
-    // CRM first: `Lead`/`Contact` reference properties, branches, users and
-    // (optionally) tenants, and `CommunicationLog` references both.
-    await prisma.communicationLog.deleteMany();
-    await prisma.lead.deleteMany();
-    await prisma.contact.deleteMany();
-    await prisma.tenant.deleteMany();
-    // Module 10: procurement runs request → RFQ → quote → order → receipt, and
-    // every one of those tables points at the one before it, so they are cleared
-    // child-first.
-    // Module 11's movements are cleared first of all: they are the only table
-    // that references purchase-order lines *and* work orders *and* goods-receipt
-    // lines, so they must go before any of the three.
-    // Module 12: payslips hang off a run, an employee and (via their reason) a work
-    // order, so they go first of all.
-    await prisma.payslipLine.deleteMany();
-    await prisma.payslip.deleteMany();
-    await prisma.payrollRun.deleteMany();
-    await prisma.leaveRequest.deleteMany();
-    await prisma.employeeComponent.deleteMany();
-    await prisma.payComponent.deleteMany();
-    await prisma.leavePolicy.deleteMany();
-    await prisma.holiday.deleteMany();
-    await prisma.stockMovement.deleteMany();
-    await prisma.goodsReceiptLine.deleteMany();
-    await prisma.goodsReceipt.deleteMany();
-    await prisma.purchaseOrderLine.deleteMany();
-    await prisma.purchaseOrder.deleteMany();
-    await prisma.rfqQuoteLine.deleteMany();
-    await prisma.rfqQuote.deleteMany();
-    await prisma.rfqInvitation.deleteMany();
-    await prisma.rfq.deleteMany();
-    await prisma.purchaseRequestLine.deleteMany();
-    await prisma.purchaseRequest.deleteMany();
-    // Module 9: work orders point at properties, units, tenants, assets and users,
-    // and preventive schedules point at assets, so all of it is cleared before the
-    // tables they hang off. The order here is the only thing keeping this seed
-    // from tripping a foreign key on the second run.
-    await prisma.workOrderTask.deleteMany();
-    await prisma.workOrder.deleteMany();
-    await prisma.preventiveMaintenanceRun.deleteMany();
-    await prisma.preventiveMaintenanceSchedule.deleteMany();
-    await prisma.asset.deleteMany();
-    // Module 11: items are referenced by nothing once their movements are gone,
-    // and the stores likewise — cleared here so a second seed run does not trip
-    // the `(organizationId, sku)` and `(organizationId, code)` unique indexes.
-    await prisma.inventoryItem.deleteMany();
-    await prisma.warehouse.deleteMany();
-    await prisma.unitFeature.deleteMany();
-    // Module 14 - Utilities. Charges first: they reference readings with
-    // ON DELETE RESTRICT, so a readings delete would otherwise be refused. Meters
-    // last, since readings and rates cascade from them but their own deletes are
-    // clearer in this order than relying on four cascades.
-    await prisma.utilityCharge.deleteMany();
-    await prisma.meterReading.deleteMany();
-    await prisma.utilityRate.deleteMany();
-    await prisma.utilityMeter.deleteMany();
-    await prisma.unitServiceCharge.deleteMany();
-    await prisma.unit.deleteMany();
-    await prisma.propertyDepositRule.deleteMany();
-    await prisma.propertyUnitType.deleteMany();
-    await prisma.propertyStandingCharge.deleteMany();
-    await prisma.property.deleteMany();
-    await prisma.landlord.deleteMany();
-    await prisma.roleAssignment.deleteMany();
-    await prisma.document.deleteMany();
-    await prisma.branch.deleteMany();
-    await prisma.role.deleteMany({ where: { organizationId: { not: null } } });
-    await prisma.session.deleteMany();
-    await prisma.auditLog.deleteMany();
-    await prisma.user.deleteMany({
-      where: {
-        role: {
-          not: UserRole.SUPER_ADMIN,
-        },
-      },
-    });
-    // The ledger and the supplier register are the two things whose
-    // `organizationId` is `onDelete: SetNull` and which nothing above clears.
-    // Without these deletes, `organization.deleteMany()` below does not remove
-    // them: it nils their `organizationId`, so every run strands the previous
-    // run's rows as NULL-org orphans, and `Supplier.code` (globally unique, and
-    // numbered from whatever is already in the table) keeps climbing past
-    // SUP-0001. `SupplierBill.supplierId` is `onDelete: Restrict`, so bills are
-    // cleared before the suppliers they belong to.
-    await prisma.supplierCreditApplication.deleteMany();
-    await prisma.supplierCredit.deleteMany();
-    await prisma.billPayment.deleteMany();
-    await prisma.supplierBill.deleteMany();
-    await prisma.journalLine.deleteMany();
-    await prisma.journalEntry.deleteMany();
-    await prisma.account.deleteMany();
-    await prisma.supplier.deleteMany();
-    await prisma.organization.deleteMany();
-
-    // Item 6 — Clean contract scans written to disk by a previous seed run.
-    // `attachScan` writes real files under uploads/<org>/CONTRACT/<id>/; the DB
-    // clean above drops the Document rows but leaves the bytes behind, so remove
-    // the whole uploads root so re-seeding never serves stale scans.
-    const uploadRoot = path.join(process.cwd(), 'uploads');
-    try {
-      await fsp.rm(uploadRoot, { recursive: true, force: true });
-    } catch {
-      // Directory may not exist yet — that's fine.
-    }
+    // Only organizations flagged as demo are removed, so this is safe to run
+    // beside real ones.
+    console.log('Removing previous demo organizations...');
+    await wipeDemoOrganizations(connectionString);
 
     // Create organizations
     console.log('Creating organizations...');
     const defaultOrg = await prisma.organization.create({
       data: {
+        isDemo: true,
         name: 'Westhill Properties',
         slug: 'westhill-properties',
         subdomain: 'demo',
@@ -3627,6 +3509,7 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
 
     const rohiOrg = await prisma.organization.create({
       data: {
+        isDemo: true,
         name: 'Rohi Estate Management',
         slug: 'rohi-estate-management',
         subdomain: 'rohi',
@@ -3661,6 +3544,7 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
       console.log('Creating multi-branch enterprise organization...');
       const intlOrg = await prisma.organization.create({
         data: {
+          isDemo: true,
           name: 'Transatlantic Property Group',
           slug: 'transatlantic-property-group',
           subdomain: 'transatlantic',
@@ -3728,10 +3612,12 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
       // demo login that changes on every seed run is a login you have to look
       // up before you can use it. Each market has its own list, so the markets
       // still differ from one another.
-      const name = profile.corporateNames[0];
+      const name =
+        DEMO_MARKET_DATA[code]?.organization ?? profile.corporateNames[0];
       const slug = marketSlug(name, code);
       const org = await prisma.organization.create({
         data: {
+          isDemo: true,
           name,
           slug,
           subdomain: `m${code.toLowerCase()}`,
@@ -3761,7 +3647,6 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
         name,
         slug,
         organizationId: org.id,
-        emailDomain: orgEmailDomain(profile),
       });
     }
     console.log(`Created ${marketOrgs.length} market organizations.`);
@@ -4017,7 +3902,7 @@ export async function seedDemoData(options: SeedDemoDataOptions = {}) {
     // primary ones do: an organization nobody can sign into is an organization
     // the platform administrator can see but not demonstrate.
     for (const market of marketOrgs) {
-      const email = `admin@${market.slug}.${market.emailDomain}`;
+      const email = demoAdminEmail(market.code);
       const user = await prisma.user.create({
         data: {
           email,
@@ -6353,7 +6238,7 @@ async function generateUtilitiesData(
     const agreement = group.agreementId
       ? await prisma.agreement.findUnique({ where: { id: group.agreementId } })
       : null;
-    const invoiceNumber = `INV-UTL-${group.billingPeriod}-${agreement?.code ?? group.agreementId}`;
+    const invoiceNumber = `DEMO-INV-UTL-${group.billingPeriod}-${agreement?.code ?? group.agreementId}`;
     let invoice = group.agreementId
       ? await prisma.invoice.findFirst({
           where: {
@@ -7794,7 +7679,6 @@ type MarketOrg = {
   name: string;
   slug: string;
   organizationId: string;
-  emailDomain: string;
 };
 
 const slugify = (value: string): string =>
@@ -7816,15 +7700,8 @@ const marketSlug = (name: string, code: string): string =>
   `${slugify(name)}-${code.toLowerCase()}`;
 
 /**
- * Seed one market: a landlord, a property, three units, two tenancies and
- * three months of billing, all in that market's currency, locale and calendar.
- *
- * Everything here comes from the jurisdiction profile rather than from a
- * constant in this file, which is the whole point: a Johannesburg rent is
- * 12,000 rand and not 12,000 dollars, a Seoul telephone number is eleven
- * digits and not nine, and an Indian tax number is a GSTIN and not a KRA PIN.
- * A market seeded with the primary country's figures is a market that claims
- * to be somewhere it has never been.
+ * A market demo: the same portfolio and rent history as the main one, located,
+ * priced and taxed for that market.
  */
 async function generateMarketOrgData(
   prisma: PrismaClient,
@@ -7832,346 +7709,37 @@ async function generateMarketOrgData(
   passwordHash: string,
 ): Promise<void> {
   const profile = getProfile(market.code);
-  const prefix = market.code;
+  const prefix = `DEMO-${market.code}`;
+  const { lettings } = await createPortfolio(
+    prisma,
+    market.organizationId,
+    profile,
+    prefix,
+  );
+  const result = await createTenancies(
+    prisma,
+    market.organizationId,
+    profile,
+    lettings,
+    prefix,
+    ['Accounts Office', 'Front Desk'],
+  );
 
-  // ── Landlord ───────────────────────────────────────────────────────────
-  const landlordFirst = randomFrom(profile.firstNames);
-  const landlordLast = randomFrom(profile.lastNames);
-  const landlordName = `${landlordFirst} ${landlordLast}`;
-  const landlord = await prisma.landlord.create({
-    data: {
-      code: `${prefix}-LL-001`,
-      name: landlordName,
-      email: profileRandomEmail(landlordName, profile),
-      phone: profileRandomPhone(profile),
-      address: profileRandomAddress(profile),
-      city: profileRandomCity(profile),
-      country: profile.name,
-      postalCode: profileRandomPostalCode(profile),
-      bankName: profileRandomBank(profile),
-      bankBranch: profileRandomBankBranch(profile),
-      accountNumber: String(Math.floor(Math.random() * 10000000000)),
-      accountName: landlordName,
-      taxPin: profileRandomTaxId(profile),
-      vatRegistered: false,
-      organizationId: market.organizationId,
-    },
-  });
-
-  // ── Property ───────────────────────────────────────────────────────────
-  const city = profileRandomCity(profile);
-  const district = profileRandomDistrict(profile);
-  const property = await prisma.property.create({
-    data: {
-      code: `${prefix}-PROP-001`,
-      name: profileRandomPropertyName(1, profile),
-      country: profile.name,
-      estateArea: district,
-      areaRegion: city,
-      roadStreet: profileRandomAddress(profile),
-      category: 'residential',
-      type: 'apartment',
-      specification: 'multi-unit',
-      multiStoryType: 'low-rise',
-      numberOfFloors: 3,
-      notes: `Residential apartments in ${district}, ${city}, ${profile.name}.`,
-      landlordId: landlord.id,
-      organizationId: market.organizationId,
-    },
-  });
-
-  // ── Units ──────────────────────────────────────────────────────────────
-  // Three units, two of them let and one deliberately vacant — a portfolio
-  // with no vacancy cannot show a vacancy rate.
-  const unitSpecs = [
-    { code: '1B', name: 'One Bedroom', bedrooms: 1, months: 1 },
-    { code: '2B', name: 'Two Bedroom', bedrooms: 2, months: 2 },
-    { code: '3B', name: 'Three Bedroom', bedrooms: 3, months: 2 },
-  ];
-  const units: { id: string; rent: number }[] = [];
-  for (let i = 0; i < unitSpecs.length; i++) {
-    const spec = unitSpecs[i];
-    const rent = rentInRange(profile);
-    // Each kind of unit carries its own deposit rule — the same kind of unit
-    // in two properties can have two different deposits.
-    const unitType = await prisma.propertyUnitType.create({
-      data: {
-        propertyId: property.id,
-        code: spec.code,
-        name: spec.name,
-        bedrooms: spec.bedrooms,
-        bathrooms: spec.bedrooms,
-      },
-    });
-    await prisma.propertyDepositRule.create({
-      data: {
-        unitTypeId: unitType.id,
-        amount: 0,
-        basis: 'RENT_MONTHS',
-        months: spec.months,
-      },
-    });
-    const unit = await prisma.unit.create({
-      data: {
-        code: `${prefix}-U-${String(i + 1).padStart(2, '0')}`,
-        name: `Unit ${String(i + 1).padStart(2, '0')}`,
-        propertyId: property.id,
-        unitTypeId: unitType.id,
-        baseRent: rent,
-        currency: profile.currency,
-        floor: i,
-        bedrooms: spec.bedrooms,
-        bathrooms: spec.bedrooms,
-        furnished: false,
-        status: i < 2 ? UnitStatus.OCCUPIED : UnitStatus.VACANT,
-      },
-    });
-    units.push({ id: unit.id, rent });
-  }
-
-  // ── Tenants ────────────────────────────────────────────────────────────
-  const tenants: {
-    id: string;
-    surname: string;
-    otherNames: string | null;
-  }[] = [];
-  for (let i = 0; i < 2; i++) {
-    const first = randomFrom(profile.firstNames);
-    const last = randomFrom(profile.lastNames);
-    const tenant = await prisma.tenant.create({
-      data: {
-        accountNumber: `${prefix}-TEN-${String(i + 1).padStart(4, '0')}`,
-        code: `${prefix}-T${String(i + 1).padStart(4, '0')}`,
-        tenantType: 'Individual',
-        surname: last,
-        otherNames: first,
-        email: profileRandomEmail(`${first} ${last}`, profile),
-        phone: profileRandomPhone(profile),
-        town: profileRandomCity(profile),
-        status: TenantStatus.ACTIVE,
-        idNoRegNo: profileRandomTaxId(profile),
-        taxPin: profileRandomTaxId(profile),
-        postalAddress: profileRandomAddress(profile),
-        postalCode: profileRandomPostalCode(profile),
-        country: profile.name,
-        organizationId: market.organizationId,
-      },
-    });
-    tenants.push(tenant);
-  }
-
-  // ── Leases and three months of billing ────────────────────────────────
-  // Two months back, one month back, and the current month — settled, overdue
-  // and pending, so the arrears and the collection screens have something in
-  // them to show in this market too.
-  const monthStart = (offset: number): Date => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth() + offset, 1);
-  };
-  const periodLabel = (d: Date): string =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-
-  for (let leaseIndex = 0; leaseIndex < 2; leaseIndex++) {
-    const unit = units[leaseIndex];
-    const tenant = tenants[leaseIndex];
-
-    const agreement = await prisma.agreement.create({
-      data: {
-        code: `${prefix}-RA-${String(leaseIndex + 1).padStart(4, '0')}`,
-        unitId: unit.id,
-        tenantId: tenant.id,
-        agreementType: AgreementType.RENTAL,
-        startDate: monthStart(-14),
-        endDate: monthStart(10),
-        termMonths: 24,
-        rentAmount: unit.rent,
-        currency: profile.currency,
-        paymentDay: 1,
-        securityDeposit: unit.rent,
-        noticePeriodDays: 30,
-        status: AgreementStatus.ACTIVE,
-        organizationId: market.organizationId,
-      },
-    });
-
-    // The deposit is billed and paid at move-in, the way the live flow does it.
-    // The register reads "received" off that invoice, so a lease seeded without
-    // one shows a deposit nobody has paid.
-    const depositInvoice = await prisma.invoice.create({
-      data: {
-        invoiceNumber: `INV-${prefix}-DEP-${String(leaseIndex + 1).padStart(2, '0')}`,
-        agreementId: agreement.id,
-        landlordId: landlord.id,
-        billTo: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-        issueDate: monthStart(-14),
-        dueDate: monthStart(-14),
-        amount: unit.rent,
-        totalAmount: unit.rent,
-        paidAmount: unit.rent,
-        balanceAmount: 0,
-        currency: profile.currency,
-        transactionClass: 'DEPOSIT',
-        status: InvoiceStatus.PAID,
-        memo: `Security deposit for agreement ${agreement.code}`,
-        organizationId: market.organizationId,
-      },
-    });
-
-    const depositMethod =
-      prefix === 'KE'
-        ? PaymentMethod.MPESA
-        : Math.random() < 0.6
-          ? PaymentMethod.BANK_TRANSFER
-          : PaymentMethod.CARD;
-    const depositPayment = await prisma.payment.create({
-      data: {
-        agreementId: agreement.id,
-        invoiceId: depositInvoice.id,
-        paymentDate: monthStart(-14),
-        amount: unit.rent,
-        currency: profile.currency,
-        paymentMethod: depositMethod,
-        paymentReference: `${depositMethod}-${randomString(8)}`,
-        payee: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-        paidFrom:
-          depositMethod === PaymentMethod.MPESA
-            ? 'M-PESA'
-            : depositMethod === PaymentMethod.CARD
-              ? 'Card'
-              : 'Bank Transfer',
-        paidTo: `${market.name} Operating Account`,
-        paymentType: PaymentType.ApplyToBill,
-        recordedBy: landlordName,
-        organizationId: market.organizationId,
-      },
-    });
-
-    await prisma.receipt.create({
-      data: {
-        receiptId: `REC-${prefix}-DEP-${String(leaseIndex + 1).padStart(2, '0')}`,
-        receiptType: ReceiptType.ApplyToInvoice,
-        receiptCategory: ReceiptCategory.General,
-        receivedFrom: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-        paymentMethod: depositMethod,
-        recordingDate: monthStart(-14),
-        amountReceived: unit.rent,
-        currency: profile.currency,
-        tenantId: tenant.id,
-        landlordId: landlord.id,
-        receiptTo: ReceiptTo.Landlord,
-        drtOrDrf: DRTOrDRF.DirectReceipt,
-        recordedBy: landlordName,
-        payments: { connect: { id: depositPayment.id } },
-        organizationId: market.organizationId,
-      },
-    });
-
-    for (const offset of [-2, -1, 0]) {
-      const issue = monthStart(offset);
-      const status =
-        offset === -2
-          ? InvoiceStatus.PAID
-          : offset === -1
-            ? InvoiceStatus.OVERDUE
-            : InvoiceStatus.PENDING;
-      const paidAmount = status === InvoiceStatus.PAID ? unit.rent : 0;
-
-      const invoice = await prisma.invoice.create({
-        data: {
-          invoiceNumber: `INV-${prefix}-${periodLabel(issue)}-${String(
-            leaseIndex + 1,
-          ).padStart(2, '0')}`,
-          agreementId: agreement.id,
-          landlordId: landlord.id,
-          issueDate: issue,
-          dueDate: new Date(issue.getFullYear(), issue.getMonth(), 6),
-          amount: unit.rent,
-          totalAmount: unit.rent,
-          paidAmount,
-          balanceAmount: unit.rent - paidAmount,
-          currency: profile.currency,
-          transactionClass: 'RENT',
-          billingPeriod: periodLabel(issue),
-          status,
-          organizationId: market.organizationId,
-        },
-      });
-
-      if (status !== InvoiceStatus.PAID) continue;
-
-      // M-PESA is a Kenyan instrument; every other market settles by bank
-      // transfer or card, and saying so is the point of a market demo.
-      const method =
-        prefix === 'KE'
-          ? PaymentMethod.MPESA
-          : Math.random() < 0.6
-            ? PaymentMethod.BANK_TRANSFER
-            : PaymentMethod.CARD;
-      const paymentDate = new Date(issue.getFullYear(), issue.getMonth(), 3);
-
-      const payment = await prisma.payment.create({
-        data: {
-          agreementId: agreement.id,
-          invoiceId: invoice.id,
-          paymentDate,
-          amount: unit.rent,
-          currency: profile.currency,
-          paymentMethod: method,
-          paymentReference: `${method}-${randomString(8)}`,
-          payee: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-          paidFrom:
-            method === PaymentMethod.MPESA
-              ? 'M-PESA'
-              : method === PaymentMethod.CARD
-                ? 'Card'
-                : 'Bank Transfer',
-          paidTo: `${market.name} Operating Account`,
-          paymentType: PaymentType.ApplyToBill,
-          recordedBy: landlordName,
-          organizationId: market.organizationId,
-        },
-      });
-
-      await prisma.receipt.create({
-        data: {
-          receiptId: `REC-${prefix}-${periodLabel(issue)}-${String(
-            leaseIndex + 1,
-          ).padStart(2, '0')}`,
-          receiptType: ReceiptType.ApplyToInvoice,
-          receiptCategory: ReceiptCategory.Rent,
-          receivedFrom: `${tenant.surname} ${tenant.otherNames ?? ''}`.trim(),
-          paymentMethod: method,
-          recordingDate: paymentDate,
-          amountReceived: unit.rent,
-          currency: profile.currency,
-          tenantId: tenant.id,
-          landlordId: landlord.id,
-          receiptTo: ReceiptTo.Landlord,
-          drtOrDrf: DRTOrDRF.DirectReceipt,
-          recordedBy: landlordName,
-          payments: { connect: { id: payment.id } },
-          organizationId: market.organizationId,
-        },
-      });
-    }
-  }
-
-  // A resident login, so the portal can be demonstrated in this market too.
-  const portalTenant = tenants[0];
+  // The resident's side of the same demo. The first tenancy is a clean record.
+  const resident = result.tenants[0];
   await prisma.user.create({
     data: {
-      email: `tenant@${market.slug}.${market.emailDomain}`,
-      firstName: (portalTenant.otherNames ?? '').trim() || 'Tenant',
-      lastName: portalTenant.surname,
+      email: demoTenantEmail(market.code),
+      firstName: resident.otherNames || 'Tenant',
+      lastName: resident.surname,
       passwordHash,
       emailVerified: true,
       role: UserRole.USER,
       organizationId: market.organizationId,
-      portalTenantId: portalTenant.id,
+      portalTenantId: resident.id,
     },
   });
-
   console.log(
-    `  ${profile.name}: 1 property, ${units.length} units, ${tenants.length} tenants, 2 leases, 6 invoices (${profile.currency})`,
+    `  ${market.name}: ${result.tenants.length} tenants, ${result.invoices} rent invoices`,
   );
 }

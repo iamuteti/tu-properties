@@ -89,6 +89,10 @@ cp -r "$STAGE/frontend/scripts/." "$FRONT_DIR/scripts/"
 cp "$STAGE/frontend/next.config.ts" "$FRONT_DIR/"
 
 pm2 restart "$API_NAME" "$FRONT_NAME"
+
+# The daily demo rebuild; starting it also rebuilds the demo now, on the new code.
+pm2 startOrRestart "$API_DIR/scripts/demo-reset.config.js"
+pm2 save
 rm -f "$ARCHIVE"
 sleep 5
 pm2 list

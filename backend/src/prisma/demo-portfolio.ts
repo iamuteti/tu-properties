@@ -39,6 +39,7 @@ import {
   randomTaxId,
   type JurisdictionProfile,
 } from './jurisdictions';
+import { DEMO_MARKET_DATA } from './demo-markets';
 
 /** Months of rent history, the current month included. */
 export const HISTORY_MONTHS = 9;
@@ -345,13 +346,17 @@ function roundRent(value: number): number {
   return Math.round(value / step) * step;
 }
 
-/** The same buildings, renamed and repriced for another market. */
+/** The same buildings, relocated, renamed and repriced for another market. */
 function buildingsFor(profile: JurisdictionProfile): Building[] {
   if (profile.code === 'KE') return BUILDINGS;
+  const market = DEMO_MARKET_DATA[profile.code];
   const kenya = getProfile('KE').monthlyRent;
-  const scale =
-    (profile.monthlyRent.min + profile.monthlyRent.max) /
-    (kenya.min + kenya.max);
+  // The Kenyan two-bedrooms above average about 49,500.
+  const scale = market
+    ? market.twoBedroomRent / 49_500
+    : (profile.monthlyRent.min + profile.monthlyRent.max) /
+      (kenya.min + kenya.max);
+  const local = market?.buildings;
   return BUILDINGS.map((building, index) => {
     const prefix =
       profile.propertyPrefixes[index % profile.propertyPrefixes.length];
@@ -359,10 +364,12 @@ function buildingsFor(profile: JurisdictionProfile): Building[] {
       profile.propertySuffixes[index % profile.propertySuffixes.length];
     return {
       ...building,
-      name: `${prefix} ${suffix}`,
-      area: prefix,
-      city: profile.cities[index % profile.cities.length],
-      road: profile.streets[index % profile.streets.length],
+      ...(local?.[index] ?? {
+        name: `${prefix} ${suffix}`,
+        area: prefix,
+        city: profile.cities[index % profile.cities.length],
+        road: profile.streets[index % profile.streets.length],
+      }),
       units: building.units.map((kind) => ({
         ...kind,
         rent: roundRent(kind.rent * scale),
@@ -388,22 +395,29 @@ export async function createPortfolio(
   prisma: PrismaClient,
   organizationId: string,
   profile: JurisdictionProfile,
+  /** Starts every code, so two demo organizations never share one. */
+  codePrefix = 'ROHI',
 ): Promise<Portfolio> {
   const landlords: Landlord[] = [];
-  for (const [index, spec] of LANDLORDS.entries()) {
+  const owners = DEMO_MARKET_DATA[profile.code]?.landlords ?? LANDLORDS;
+  for (const [index, spec] of owners.entries()) {
     const slug = spec.name
       .toLowerCase()
-      .replace(/ ltd| family trust/g, '')
+      .replace(
+        / \(pty\)| pvt| ltd| llc| family trust| family investments|^the /g,
+        '',
+      )
+      .trim()
       .replace(/\s+/g, '.');
     landlords.push(
       await prisma.landlord.create({
         data: {
-          code: `ROHI-LL${String(index + 1).padStart(3, '0')}`,
+          code: `${codePrefix}-LL${String(index + 1).padStart(3, '0')}`,
           name: spec.name,
           email: `${slug}@example.com`,
           phone: randomPhone(profile),
           address: `P.O. Box ${between(1000, 60000)}, ${profile.cities[0]}`,
-          bankName: profile.code === 'KE' ? spec.bank : pick(profile.banks),
+          bankName: 'bank' in spec ? String(spec.bank) : pick(profile.banks),
           bankBranch: pick(profile.bankBranches),
           accountNumber: String(between(1_000_000_000, 1_999_999_999)),
           accountName: spec.name,
@@ -420,7 +434,7 @@ export async function createPortfolio(
   const lettings: Portfolio['lettings'] = [];
 
   for (const [index, building] of buildingsFor(profile).entries()) {
-    const code = `ROHI-PROP-${String(index + 1).padStart(3, '0')}`;
+    const code = `${codePrefix}-PROP-${String(index + 1).padStart(3, '0')}`;
     const property = await prisma.property.create({
       data: {
         code,
@@ -436,7 +450,8 @@ export async function createPortfolio(
         numberOfFloors: building.floors,
         dateAcquired: monthDay(-between(36, 96), 1),
         notes: `${building.road}, ${building.area}, ${building.city}.`,
-        mpesaPropertyPayNumber: String(between(200000, 899999)),
+        mpesaPropertyPayNumber:
+          profile.code === 'KE' ? String(between(200000, 899999)) : null,
         organizationId,
         // Utilities ride the rent invoice on every third building.
         bundleUtilitiesWithRent: index % 3 === 2,
@@ -532,12 +547,19 @@ export async function createTenancies(
   organizationId: string,
   profile: JurisdictionProfile,
   lettings: Portfolio['lettings'],
+  codePrefix = 'ROHI',
+  staff = ['Ruhi Finance', 'Rohi Operations', 'Rohi Admin'],
 ): Promise<Tenancies> {
   const ledger = new AccountingService(prisma as unknown as PrismaService);
   const currency = profile.currency;
-  const staff = ['Ruhi Finance', 'Rohi Operations', 'Rohi Admin'];
+  // Document numbers must not look like the ones the app issues to real clients.
+  const tag = codePrefix.startsWith('DEMO-')
+    ? codePrefix
+    : `DEMO-${codePrefix}`;
   const usedNames = new Set<string>();
-  const businesses = [...BUSINESSES];
+  const businesses = [
+    ...(DEMO_MARKET_DATA[profile.code]?.businesses ?? BUSINESSES),
+  ];
   const tenants: Tenant[] = [];
   const counts = { agreements: 0, invoices: 0, payments: 0, receipts: 0 };
   const now = new Date();
@@ -594,7 +616,7 @@ export async function createTenancies(
     counts.receipts += 1;
     await prisma.receipt.create({
       data: {
-        receiptId: `REC-${yearMonth(args.date).replace('-', '')}-${String(counts.receipts).padStart(5, '0')}`,
+        receiptId: `${tag}-REC-${yearMonth(args.date).replace('-', '')}-${String(counts.receipts).padStart(5, '0')}`,
         receiptType: ReceiptType.ApplyToInvoice,
         receiptCategory: args.deposit
           ? ReceiptCategory.General
@@ -680,8 +702,8 @@ export async function createTenancies(
 
     const tenant = await prisma.tenant.create({
       data: {
-        accountNumber: `ROHI-TEN-${serial}`,
-        code: `ROHI-T${serial}`,
+        accountNumber: `${codePrefix}-TEN-${serial}`,
+        code: `${codePrefix}-T${serial}`,
         tenantType: commercial ? 'Company' : 'Individual',
         surname,
         otherNames,
@@ -722,7 +744,7 @@ export async function createTenancies(
 
     const agreement = await prisma.agreement.create({
       data: {
-        code: `ROHI-RA-${serial}`,
+        code: `${codePrefix}-RA-${serial}`,
         unitId: unit.id,
         tenantId: tenant.id,
         agreementType: commercial ? AgreementType.LEASE : AgreementType.RENTAL,
@@ -757,7 +779,7 @@ export async function createTenancies(
     const depositInvoice = await prisma.invoice.create({
       data: {
         ...common,
-        invoiceNumber: `INV-DEP-${serial}`,
+        invoiceNumber: `${tag}-INV-DEP-${serial}`,
         issueDate: startDate,
         dueDate: startDate,
         amount: deposit,
@@ -841,7 +863,7 @@ export async function createTenancies(
       const invoice = await prisma.invoice.create({
         data: {
           ...common,
-          invoiceNumber: `INV-${yearMonth(issueDate).replace('-', '')}-${String(counts.invoices).padStart(5, '0')}`,
+          invoiceNumber: `${tag}-INV-${yearMonth(issueDate).replace('-', '')}-${String(counts.invoices).padStart(5, '0')}`,
           issueDate,
           dueDate,
           amount: rent,

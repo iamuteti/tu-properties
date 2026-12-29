@@ -25,6 +25,9 @@ model Organization {
 
   isActive Boolean @default(true)
 
+  // Rebuilt by the daily demo reset. Never set on a real customer.
+  isDemo Boolean @default(false)
+
   // Subscription
   plan          String @default("FREE") // FREE, STARTER, PROFESSIONAL, ENTERPRISE
   maxUsers      Int    @default(3)

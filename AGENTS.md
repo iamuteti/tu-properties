@@ -54,7 +54,7 @@ npm run dev
 - Controllers take **DTO classes**, never `Prisma.*Input` types: the ValidationPipe only strips unknown fields from classes.
 - A foreign id from a request body is checked with `assertOwnReferences` (`common/tenant-references.ts`) before it is connected.
 - `passwordHash`, `mfaSecret` and the token columns are omitted globally by `PrismaService`; opt in per query with `omit: { … : false }`.
-- The demo seed refuses a database that has organizations: set `ALLOW_DEMO_RESET=true` to re-run `db:seed` / `db:seed:demo` on a dev database.
+- The demo seed only deletes organizations with `isDemo = true` (`prisma/demo-wipe.ts`); demo logins are public, so a demo organization must never send anything out (`common/demo-organization.ts`). `db:seed` / `db:seed:demo` still refuse a database that has organizations: set `ALLOW_DEMO_RESET=true` to re-run `db:seed` / `db:seed:demo` on a dev database.
 - Behind a proxy that is not on the same host, set `TRUST_PROXY`, or rate limits will key on the proxy's address.
 
 ## Money rules

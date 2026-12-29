@@ -6,7 +6,7 @@ import { DemoAccountsSection } from '@/components/landing/DemoAccountsSection';
 export const metadata: Metadata = {
   title: 'Demo accounts — TU Properties',
   description:
-    'Sign in to a pre-seeded organization in each supported market and try the real workflows: rent, invoices, maintenance, owner statements and the tenant portal.',
+    'Try TU Properties without signing up: a full demo portfolio, or one in your own market. Demo data resets every day.',
   // The page publishes working logins to seeded organizations. Keep it out of
   // search results; it is a guided tour, not acquisition copy.
   robots: { index: false, follow: false },

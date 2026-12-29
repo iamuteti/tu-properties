@@ -169,7 +169,88 @@ describe('demo data seed', () => {
       // `Supplier.code` (globally unique, numbered from whatever exists) keeps
       // climbing past SUP-0001. Run the seed a second time and prove the
       // supplier register and the chart of accounts restart clean.
+      // ── A real organization on the same database survives a reset ──
+      const real = await prisma.organization.create({
+        data: { name: 'Real Client Ltd', slug: 'real-client' },
+      });
+      await prisma.user.create({
+        data: {
+          email: 'owner@real-client.example.com',
+          firstName: 'Real',
+          lastName: 'Owner',
+          passwordHash: 'x',
+          organizationId: real.id,
+        },
+      });
+      const landlord = await prisma.landlord.create({
+        data: {
+          code: 'LL-0001',
+          name: 'Real Landlord',
+          organizationId: real.id,
+        },
+      });
+      await prisma.property.create({
+        data: {
+          code: 'PROP-0001',
+          name: 'Real Property',
+          landlordId: landlord.id,
+          organizationId: real.id,
+          units: { create: [{ code: 'PROP-0001-A1', name: 'A1' }] },
+        },
+      });
+      // The shape of the numbers the app itself issues.
+      await prisma.invoice.create({
+        data: {
+          invoiceNumber: 'INV-202612-00001',
+          issueDate: new Date(),
+          dueDate: new Date(),
+          amount: 100,
+          totalAmount: 100,
+          balanceAmount: 100,
+          transactionClass: 'RENT',
+          organizationId: real.id,
+        },
+      });
+      const sharedRule = await prisma.workflowDefinition.findFirst({
+        where: { organizationId: null, entityType: 'REFUND' },
+      });
+      const snapshot = async () => ({
+        organizations: await prisma!.organization.count(),
+        demo: await prisma!.organization.count({ where: { isDemo: true } }),
+        users: await prisma!.user.count(),
+        units: await prisma!.unit.count(),
+        invoices: await prisma!.invoice.count(),
+        journalLines: await prisma!.journalLine.count(),
+      });
+      const realRows = async () =>
+        prisma!.organization.findUnique({
+          where: { id: real.id },
+          include: {
+            users: true,
+            landlords: true,
+            properties: { include: { units: true } },
+            invoices: true,
+          },
+        });
+      const before = await snapshot();
+      const realBefore = await realRows();
+
       await seedDemoData();
+
+      expect(await realRows()).toEqual(realBefore);
+      expect(await snapshot()).toEqual(
+        expect.objectContaining({
+          organizations: before.organizations,
+          demo: before.demo,
+          users: before.users,
+          units: before.units,
+        }),
+      );
+      expect(
+        await prisma.workflowDefinition.findFirst({
+          where: { organizationId: null, entityType: 'REFUND' },
+        }),
+      ).toEqual(sharedRule);
 
       const orphanSuppliers = await prisma.supplier.count({
         where: { organizationId: null },

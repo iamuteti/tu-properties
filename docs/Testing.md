@@ -28,13 +28,10 @@ npm run db:seed
 > (`src/prisma/demo-data.ts`). `npm run db:seed` is the documented entry point
 > and produces the state described in this file.
 >
-> **The demo seed deletes every organization before it seeds.** If you want the
-> Jedan Apartments dataset as well, run it afterwards:
->
-> ```bash
-> npm run db:seed:demo
-> npm run db:seed:jedan
-> ```
+> **The demo seed rebuilds only demo organizations** (`Organization.isDemo`).
+> Every other organization, its users and its uploads are left alone, so
+> `db:seed:jedan` data survives a re-seed. A database seeded before the flag
+> existed needs `npm run db:reset:demo` once.
 
 ### Choosing the markets the demo covers
 
@@ -50,7 +47,8 @@ Two environment variables control it:
 ```bash
 # The primary market — the one that gets the two full demo organizations
 # (Rohi with the whole dataset, Westhill as the starter). Everything else
-# gets a market organization with its own currency, locale and tax rules.
+# gets a market organization with the same portfolio and rent history, located,
+# priced and taxed for that market.
 DEMO_COUNTRY=KE npm run db:seed:demo
 
 # A subset of markets, by ISO-3166-1 alpha-2 code. Unset, it defaults to
@@ -123,39 +121,24 @@ list/filter/pagination behavior.
 ### Organizations 3+: the market organizations
 
 Every market in `DEMO_COUNTRIES` other than the primary one gets an
-organization of its own, with an administrator login and a resident portal
-login. The organization name and the login address come from the market's
-jurisdiction profile, so they are **the same on every seed run** — the seed
-does not randomize them.
+organization of its own with the portfolio and rent history of the main demo:
+11 buildings, 213 units, 197 tenants and nine months of rent posted to the
+ledger. The logins are the same on every run:
 
 | Market | Organization | Admin login | Resident portal login |
 | :--- | :--- | :--- | :--- |
-| South Africa | Cape Town Property Group | `admin@cape-town-property-group-za.co.za` | `tenant@cape-town-property-group-za.co.za` |
-| United States | Liberty Property Group | `admin@liberty-property-group-us.com` | `tenant@liberty-property-group-us.com` |
-| United Kingdom | Thames Property Group | `admin@thames-property-group-gb.co.uk` | `tenant@thames-property-group-gb.co.uk` |
-| Canada | Maple Leaf Property Group | `admin@maple-leaf-property-group-ca.ca` | `tenant@maple-leaf-property-group-ca.ca` |
-| Australia | Sydney Property Group | `admin@sydney-property-group-au.com.au` | `tenant@sydney-property-group-au.com.au` |
-| Germany | Berlin Immobilien GmbH | `admin@berlin-immobilien-gmbh-de.de` | `tenant@berlin-immobilien-gmbh-de.de` |
-| France | Paris Immobilier Gestion | `admin@paris-immobilier-gestion-fr.fr` | `tenant@paris-immobilier-gestion-fr.fr` |
-| India | Mumbai Property Management | `admin@mumbai-property-management-in.co.in` | `tenant@mumbai-property-management-in.co.in` |
-| China | Shanghai Property Services | `admin@shanghai-property-services-cn.com.cn` | `tenant@shanghai-property-services-cn.com.cn` |
-| Japan | Tokyo Property Services | `admin@tokyo-property-services-jp.co.jp` | `tenant@tokyo-property-services-jp.co.jp` |
-| South Korea | Seoul Property Services | `admin@seoul-property-services-kr.co.kr` | `tenant@seoul-property-services-kr.co.kr` |
-| Brazil | São Paulo Property Management | `admin@sao-paulo-property-management-br.com.br` | `tenant@sao-paulo-property-management-br.com.br` |
-| Mexico | Ciudad de México Property Management | `admin@ciudad-de-mexico-property-management-mx.com.mx` | `tenant@ciudad-de-mexico-property-management-mx.com.mx` |
-| United Arab Emirates | Dubai Properties Group | `admin@dubai-properties-group-ae.ae` | `tenant@dubai-properties-group-ae.ae` |
+| United States | Harborline Property Group | `admin@us.example.com` | `tenant@us.example.com` |
+| United Kingdom | Alderway Lettings | `admin@gb.example.com` | `tenant@gb.example.com` |
+| South Africa | Protea Ridge Property Management | `admin@za.example.com` | `tenant@za.example.com` |
+| United Arab Emirates | Sandbar Property Management | `admin@ae.example.com` | `tenant@ae.example.com` |
+| India | Gulmohar Estate Services | `admin@in.example.com` | `tenant@in.example.com` |
 
-The **primary** market does not get a market organization — it gets Rohi and
-Westhill instead. So with the default `DEMO_COUNTRY=KE`, the Kenya row above
-does not exist and `admin@rohi.co.ke` / `admin@westhill.co.ke` are Kenya's
-accounts; with `DEMO_COUNTRY=ZA` the roles swap and South Africa becomes the
-market organization.
+Their places, landlords, businesses and rent level are written out in
+`backend/src/prisma/demo-markets.ts`. Any other profile in `jurisdictions.ts`
+still seeds as `admin@<code>.example.com`, with generated place names.
 
-**Purpose:** a market organization is the fastest way to see that the product
-is genuinely multi-country rather than multi-labelled — the same screens with
-a different currency, a different telephone format and a different tax
-identifier shape. It is also the only place a **second currency** appears in
-the data.
+They cover rentals and accounting only: maintenance, procurement, payroll and
+utilities have data in Rohi alone.
 
 ---
 
@@ -168,7 +151,7 @@ the data.
 
 **Purpose:** the immersive one-estate dataset (1 property, 44 units, 53
 tenants). Seeded by `npm run db:seed:jedan`, which is a **separate script** —
-the demo seed deletes every organization, so run it afterwards.
+the demo seed leaves it alone.
 
 The manager login holds the **Property Manager** system role through a
 `RoleAssignment` row, and the seed writes the role matrix itself, so the
@@ -204,27 +187,18 @@ Capture Manually), and the utility meter register and billing.
    pages are available but finance pages are hidden from the nav.
 
 ### Scenario 4: A market organization
-1. Login as `admin@liberty-property-group-us.com` (the United States market).
-2. Properties → verify one property, whose country reads "United States" and
-   whose address is a US street in a US city.
-3. Finance → Invoices → verify the amounts are in **USD** and the numbering is
-   `INV-US-YYYY-MM-NN`, with two paid, two overdue and two pending.
-4. Tenants → verify the telephone numbers are US-format (+1 …), and that the
-   landlord's tax ID is EIN-shaped (for example `49-3202779`), not a Kenyan
-   KRA PIN.
-5. Login as `tenant@liberty-property-group-us.com` — the resident portal shows
-   only that tenant's invoices and receipts, and none from any other market.
-6. Repeat for one other market (e.g. `admin@cape-town-property-group-za.co.za`)
-   and confirm the currency, the telephone format and the tax-ID shape have
-   both changed.
+1. Login as `admin@us.example.com` (the United States market).
+2. Properties → verify 11 properties in US cities.
+3. Finance → Invoices → verify the amounts are in **USD** and the numbers start
+   `DEMO-US-INV-`.
+4. Login as `tenant@us.example.com` → the resident portal shows only that
+   tenant's invoices and receipts.
 
 ### Scenario 5: Market isolation
-1. Login as `admin@liberty-property-group-us.com` (United States).
-2. Verify the Kenyan Rohi dataset is **not** visible — the US organization has
-   one property, not a hundred.
-3. Login as `admin@rohi.co.ke` and verify the US organization is not visible.
-4. Login as `admin@tuproperties.co.ke` (Super Admin) and verify **both** are
-   visible at once, in the same Organizations list.
+1. Login as `admin@us.example.com`; no Kenyan building is visible.
+2. Login as `admin@rohi.co.ke`; no US building is visible.
+3. Login as `admin@tuproperties.co.ke` (Super Admin); both organizations are
+   listed.
 
 ## 4. Test Data
 
@@ -233,26 +207,7 @@ Capture Manually), and the utility meter register and billing.
 | :--- | :--- | :--- | :--- |
 | Westhill Properties | westhill-properties | demo | PROFESSIONAL |
 | Rohi Estate Management | rohi-estate-management | rohi | ENTERPRISE |
-| Cape Town Property Group | cape-town-property-group-za | mza | PROFESSIONAL |
-| Liberty Property Group | liberty-property-group-us | mus | PROFESSIONAL |
-| Thames Property Group | thames-property-group-gb | mgb | PROFESSIONAL |
-| Maple Leaf Property Group | maple-leaf-property-group-ca | mca | PROFESSIONAL |
-| Sydney Property Group | sydney-property-group-au | mau | PROFESSIONAL |
-| Berlin Immobilien GmbH | berlin-immobilien-gmbh-de | mde | PROFESSIONAL |
-| Paris Immobilier Gestion | paris-immobilier-gestion-fr | mfr | PROFESSIONAL |
-| Mumbai Property Management | mumbai-property-management-in | min | PROFESSIONAL |
-| Shanghai Property Services | shanghai-property-services-cn | mcn | PROFESSIONAL |
-| Tokyo Property Services | tokyo-property-services-jp | mjp | PROFESSIONAL |
-| Seoul Property Services | seoul-property-services-kr | mkr | PROFESSIONAL |
-| São Paulo Property Management | sao-paulo-property-management-br | mbr | PROFESSIONAL |
-| Ciudad de México Property Management | ciudad-de-mexico-property-management-mx | mmx | PROFESSIONAL |
-| Dubai Properties Group | dubai-properties-group-ae | mae | PROFESSIONAL |
-
-Only the markets listed in `DEMO_COUNTRIES` (and not the primary one) get a
-row here; the table is the full set. With the default configuration only
-**Liberty Property Group (US)** is seeded alongside Rohi and Westhill; the rest
-appear when their code is passed explicitly, e.g.
-`DEMO_COUNTRIES=KE,US,ZA,GB npm run db:seed:demo`.
+| Harborline Property Group (and the other markets above) | `<name>-<code>` | m`<code>` | PROFESSIONAL |
 
 ### Business Data
 - **Westhill Properties:** 1 property, 2 units, 2 tenants, 1 agreement, 2 invoices.
@@ -265,12 +220,8 @@ appear when their code is passed explicitly, e.g.
   payouts** for the 12 landlords with the largest portfolios (~24 statements,
   ~20 charges, ~15 payouts) — generated from the payments it just created, so
   every statement reconciles.
-- **Market organizations:** 1 landlord, 1 property, 3 units (one deliberately
-  vacant), 2 tenants, 2 leases and 6 invoices per market — settled, overdue
-  and pending — all denominated in that market's currency, with an
-  administrator login (`admin@<slug>.<domain>`) and a resident portal login
-  (`tenant@<slug>.<domain>`). Property, unit, tenant and street names are
-  randomized per run; the organization name and both logins are not.
+- **Market organizations:** the Rohi portfolio's shape and rent history in that
+  market's currency (see the table above).
 
 ---
 
@@ -288,10 +239,9 @@ appear when their code is passed explicitly, e.g.
    - Create a user for that organization.
    - Login as the new user → should only see their org's data (none, initially).
 5. **Test a market organization**:
-   - Login as admin@liberty-property-group-us.com → one property, USD invoices,
-     US-format telephone numbers.
-   - Login as tenant@liberty-property-group-us.com → the resident portal, that
-     tenant's invoices only.
+   - Login as admin@us.example.com → 11 properties, USD invoices.
+   - Login as tenant@us.example.com → the resident portal, that tenant's
+     invoices only.
    - Login as admin@rohi.co.ke → the Kenyan dataset; the US organization must
      not be visible from either account.
 

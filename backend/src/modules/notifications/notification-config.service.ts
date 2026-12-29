@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { NotificationChannel } from '@prisma/client';
+import { isDemoOrganization } from '../../common/demo-organization';
 import { PrismaService } from '@/prisma/prisma.service';
 import { requireRecord } from '@/common/utils';
 import {
@@ -371,6 +372,9 @@ export class NotificationConfigService {
   ) {
     if (!to?.trim()) {
       throw new BadRequestException('A test send needs a destination number');
+    }
+    if (await isDemoOrganization(this.prisma, organizationId)) {
+      throw new ForbiddenException('Test messages are switched off in the demo');
     }
     const config = await this.prisma.notificationChannelConfig.findUnique({
       where: { organizationId_channel: { organizationId, channel } },
