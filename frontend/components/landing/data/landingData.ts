@@ -727,7 +727,7 @@ export const FEATURES: FeatureItem[] = [
     iconName: 'Users2',
     architectureBadge: 'Tax & Labor Config Engine',
     details: [
-      { label: 'Bundled Samples', value: 'Worked payroll rule samples ship for Kenya, Germany and the United Kingdom; any other regime is a dated configuration row' },
+      { label: 'Bundled Samples', value: 'Worked payroll rule samples ship with the product; any other regime is a dated configuration row' },
       { label: 'Effective Dating', value: 'Every rule carries a validFrom date, so a payslip from last year keeps the figures that produced it' },
       { label: 'Leave Management', value: 'Annual, sick, and compassionate leave accruals with caretaker coverage handovers' }
     ]
@@ -1242,7 +1242,7 @@ export const FAQS = [
   },
   {
     question: 'Does it handle my country\'s taxes?',
-    answer: 'It does, because jurisdiction is configuration rather than code. Two market profiles are offered today — Kenya and the United States — and each carries its own currency, locale, timezone, consumption-tax rate, telephone format, tax-ID shape, utility tariffs and rent band, so a Kenyan organization and a Californian one are not the same rows with a different label on them. Statutory rates are configuration rows on top of that: worked tax rules ship for Kenya and for the United States by state, and worked payroll rules for Kenya. Another market is added as a profile row plus dated rules, not as code.'
+    answer: 'It does, because jurisdiction is configuration rather than code. Each market profile carries its own currency, locale, timezone, consumption-tax rate, telephone format, tax-ID shape, utility tariffs and rent band, so two organizations in different markets are not the same rows with a different label on them. Statutory tax and payroll rules are dated configuration rows on top of that, with worked samples included. Another market is added as a profile row plus dated rules, not as code.'
   },
   {
     question: 'What property and portfolio sizes does TU Properties support?',

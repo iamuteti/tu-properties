@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, TrendingUp, CreditCard, FileText, Users, ShieldCheck, CheckCircle, ArrowRight, Play, Globe2, Lock, Clock } from 'lucide-react';
+import { Building2, TrendingUp, CreditCard, FileText, Users, ShieldCheck, CheckCircle, ArrowRight, Play, Lock, Clock } from 'lucide-react';
 import { MARKETS, MARKET_CODES, getMarket, marketMidRent, formatMoney, type MarketProfile } from './data/landingData';
 
 interface HeroProps {
@@ -37,11 +37,6 @@ export const Hero: React.FC<HeroProps> = ({ onStartTrial, onSeeHowItWorks }) => 
           <div className="eyebrow">
             <span className="w-1.5 h-1.5 rounded-full bg-success" />
             One Organization Per Market
-          </div>
-
-          <div className="hidden lg:inline-flex eyebrow">
-            <Globe2 className="w-3.5 h-3.5" />
-            <span>{MARKET_CODES.join(' · ')}</span>
           </div>
         </div>
 
@@ -111,12 +106,12 @@ export const Hero: React.FC<HeroProps> = ({ onStartTrial, onSeeHowItWorks }) => 
                 {/* Market selector & interactive switcher */}
                 <div className="flex items-center gap-2">
                   <label htmlFor="hero-market-switcher" className="text-[11px] font-semibold text-ink-subtle uppercase tracking-wider hidden md:inline">
-                    Active Market / Organization:
+                    Currency:
                   </label>
                   <select id="hero-market-switcher" value={market.code} onChange={(event) => setMarketCode(event.target.value)} className="text-xs font-mono font-bold bg-surface border border-line-strong rounded-lg px-2.5 py-1.5 text-ink-muted focus:border-brand-400 focus:outline-none cursor-pointer">
                     {MARKETS.map((option) => (
                       <option key={option.code} value={option.code}>
-                        {option.code} — {option.country} ({option.currency})
+                        {option.currency}
                       </option>
                     ))}
                   </select>
@@ -201,7 +196,7 @@ export const Hero: React.FC<HeroProps> = ({ onStartTrial, onSeeHowItWorks }) => 
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold text-ink-muted uppercase tracking-wider flex items-center gap-2">
                         <Building2 className="w-4 h-4 text-brand-700 dark:text-brand-300" />
-                        Active Managed Properties ({market.code} · {market.city})
+                        Active Managed Properties ({market.city})
                       </h4>
                       <span className="text-[11px] text-ink-subtle font-mono">CSV dry-run: 0 errors on last sync</span>
                     </div>

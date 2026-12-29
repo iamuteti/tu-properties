@@ -40,10 +40,7 @@ export const Navbar: React.FC = () => {
             <div className="w-9 h-9 rounded-lg bg-brand-700 dark:bg-brand-500 flex items-center justify-center text-white">
               <Building2 className="w-5 h-5 stroke-[2.3]" />
             </div>
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-lg sm:text-xl tracking-tight text-ink font-display">TU Properties</span>
-              <span className="hidden sm:inline-block text-[10px] tracking-wider uppercase px-2 py-0.5 rounded border border-line font-medium text-ink-subtle font-mono">Kenya · US</span>
-            </div>
+            <span className="font-semibold text-lg sm:text-xl tracking-tight text-ink font-display">TU Properties</span>
           </Link>
 
           {/* Desktop Navigation */}

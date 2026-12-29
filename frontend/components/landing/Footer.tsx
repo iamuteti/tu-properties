@@ -1,7 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
 import { Building2, ShieldCheck, ArrowUp } from 'lucide-react';
-import { MARKETS } from './data/landingData';
 
 /** Footer links are routes, not anchors: deep material lives on its own pages. */
 const MODULE_LINKS = ['Property & Units (100+)', 'Leasing & Tenant Portal', 'Derived Owner Statements', 'General Ledger & Jurisdiction Tax', 'Payment Recording & FIFO Allocation', 'Maintenance & Response Tracking'];
@@ -26,13 +25,6 @@ export const Footer: React.FC = () => {
 
             <p className="text-ink-muted text-xs sm:text-sm leading-relaxed max-w-sm">Property management software for owners, agencies and institutional trusts. Plans are priced in KES and USD; each organization keeps its own currency, locale, tax rules and telephone formats. Run your properties, tenants, money, and staff from one audited system.</p>
 
-            <div className="pt-2 flex flex-wrap gap-2 text-[11px] font-mono text-ink-subtle">
-              {MARKETS.map((market) => (
-                <Link key={market.code} href="/demo" title={`${market.country} — ${market.currency}`} className="px-2.5 py-1 rounded-md bg-surface border border-line text-ink-muted hover:border-brand-500/40 hover:text-brand-700 dark:hover:text-brand-300 transition-colors">
-                  {market.code}
-                </Link>
-              ))}
-            </div>
           </div>
 
           {/* Col 1: Platform Modules */}

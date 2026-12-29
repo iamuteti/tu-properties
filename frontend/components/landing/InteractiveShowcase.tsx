@@ -63,15 +63,15 @@ export const InteractiveShowcase: React.FC<InteractiveShowcaseProps> = ({ onStar
 
   const TAX_PRESETS = {
     US: {
-      name: 'United States (Federal & State)',
+      name: 'Sales tax by region',
       currency: 'USD',
       vatRate: 0,
       whtRate: 0,
       statutoryStaff: ['Federal Withholding (W-4)', 'FICA (Social Security & Medicare)', 'State Unemployment (SUTA)', 'FUTA'],
-      note: 'No federal VAT — sales tax is a sub-national rule (CA 8.75%, TX 8.25%).',
+      note: 'No national VAT. Sales tax is a regional rule, for example 8.75% in one state and 8.25% in another.',
     },
     GB: {
-      name: 'United Kingdom',
+      name: 'VAT-inclusive billing',
       currency: 'GBP',
       vatRate: 20,
       whtRate: 0,
@@ -79,7 +79,7 @@ export const InteractiveShowcase: React.FC<InteractiveShowcaseProps> = ({ onStar
       note: 'VAT is quoted inclusive, the way a consumer bill must read.',
     },
     DE: {
-      name: 'Germany',
+      name: 'Two VAT rates',
       currency: 'EUR',
       vatRate: 19,
       whtRate: 0,
@@ -87,7 +87,7 @@ export const InteractiveShowcase: React.FC<InteractiveShowcaseProps> = ({ onStar
       note: 'One tax code with two rates: 19% standard, 7% for residential rent.',
     },
     KE: {
-      name: 'Kenya',
+      name: 'VAT with rent withholding',
       currency: 'KES',
       vatRate: 16,
       whtRate: 5,
@@ -299,7 +299,7 @@ export const InteractiveShowcase: React.FC<InteractiveShowcaseProps> = ({ onStar
                 <div className="flex flex-wrap gap-2">
                   {(['US', 'GB', 'DE', 'KE'] as const).map((cc) => (
                     <button key={cc} onClick={() => setSelectedCountry(cc)} className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono cursor-pointer transition-all ${selectedCountry === cc ? 'bg-brand-500 text-white shadow-md' : 'bg-canvas text-ink-muted hover:text-ink dark:hover:text-white'}`}>
-                      {cc}
+                      {TAX_PRESETS[cc].currency}
                     </button>
                   ))}
                 </div>
@@ -351,7 +351,7 @@ export const InteractiveShowcase: React.FC<InteractiveShowcaseProps> = ({ onStar
 
                 <div className="bg-surface p-5 rounded-2xl border border-line space-y-3">
                   <div className="text-xs font-bold text-brand-700 dark:text-brand-300 font-mono uppercase">Statutory Staff Deductions</div>
-                  <p className="text-xs text-ink-subtle">Caretakers, guards, and estate managers payroll computed from the rules that exist for that country:</p>
+                  <p className="text-xs text-ink-subtle">Caretakers, guards, and estate managers payroll computed from the rules that exist for that jurisdiction:</p>
                   <ul className="space-y-2 mt-2">
                     {currentTax.statutoryStaff.map((staffItem, idx) => (
                       <li key={idx} className="text-xs text-ink-muted flex items-center gap-2 p-2 rounded-lg bg-surface border border-line">
